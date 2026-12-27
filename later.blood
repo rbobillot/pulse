@@ -26,7 +26,7 @@ pub fn Me.after<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
     delay: std.time.Duration,
     move msg: M,
 ) {
-    let at = now().saturating_add(std.num.max(delay.ns, 0).to_u64())
+    let at = std.num.min(now().saturating_add(std.num.max(delay.ns, 0).to_u64()), NEVER - 1)
     let ticket = keep_message(me, move msg)
     me.pool.line.with { l => l.hub.with { h => remind(h, Due { at, ticket }) } }
 }

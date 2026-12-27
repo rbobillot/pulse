@@ -244,7 +244,7 @@ The whole program is [`examples/desk.blood`](../examples/desk.blood).
 - It keeps nobody alive. If the actor or its pool ends first, the message is declined.
 - For something regular, call `me.after` again each time it comes.
 
-A pool needs no extra thread for this, and hundreds of thousands can wait at once. In tests on `std.tasks.Tasks.Deterministic`, an hour passes at once, and always in the same way.
+A pool needs no extra thread for this, and 100,000 waiting at once came as punctually as 1,000. In tests on `std.tasks.Tasks.Deterministic`, an hour passes at once, and always in the same way.
 
 The whole program is [`examples/quiet.blood`](../examples/quiet.blood).
 

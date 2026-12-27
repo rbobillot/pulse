@@ -187,6 +187,21 @@ test "threads: a cancelled pool declines its reminders" {
     }
 }
 
+/// Time can't run out: after the longest delays there are, a short one still comes.
+test "fibers: a reminder comes at the end of time" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let last = alarms(2) { p =>
+            let r = p.start([])
+            for _ in 0..3 { let _ = waited(r, std.i64.MAX / 1_000_000) }
+            let last = waited(r, 1)
+            r.release()
+            last
+        }
+        assert last is .Some(_)
+    }
+}
+
 /// The heap gives back the earliest one first, whatever the order they came in.
 test "reminders are sorted by time" (seed: u64) {
     let random = std.rand.seeded(seed)

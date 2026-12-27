@@ -24,9 +24,9 @@ checked: 5edeb49
 
 | | |
 |---|---|
-| Set a reminder | 130 to 180 ns |
-| How late, with 100,000 actors waiting | Half within 1 µs, 99% within 60 µs |
-| How late, with 1,000 | Half within 90 µs, 99% within 0.5 ms: a worker has to wake up first |
-| Messages in a pool without reminders, 1, 2 and 4 workers | 77, 190 and 81 ns, against 77, 182 and 82 in 0.3.0 |
+| Set a reminder | 110 to 280 ns, mostly 140 |
+| How late, with 100,000 actors waiting | Half within 2 µs, 99% within 60 µs, the worst 0.6 ms |
+| How late, with 1,000 | Half within 61 µs, 99% within 0.2 ms, the worst 1.1 ms: a worker has to wake up first |
+| Messages in a pool without reminders, 1, 2 and 4 workers | 72 to 90, 184 to 224 and 80 to 87 ns, against 77 to 96, 186 to 226 and 83 to 87 in 0.3.0. No difference we can measure: two copies of the same program differ as much |
 
-**Accepted.** A reminder can't be taken back. The message can carry a number, so that the actor ignores it if things have changed. But one for each message piles up until they are due.
+**Accepted.** A reminder can't be taken back. The message can carry a number, so that the actor ignores it if things have changed. But one for each message piles up until they are due. The tickets of an actor that ended also stay in the heap until then.
