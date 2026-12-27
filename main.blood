@@ -1,0 +1,231 @@
+namespace pulse
+
+enum Msg { Add(u64), Slow(u64), Total(Reply<u64>) }
+impl Message for Msg { fn decline(move msg: Msg) { match move msg { .Add(_) | .Slow(_) => (), .Total(reply) => reply.decline() } } }
+fn burn(ns: u64) { let t = std.perf.now_ns(); while std.perf.now_ns() - t < ns { } }
+fn count(mut total: u64, move msg: Msg) { match move msg { .Add(n) => total += n, .Slow(ns) => { burn(ns); total += 1 }, .Total(reply) => reply.send(total) } }
+
+// ---- A: actors pinned to a worker
+struct At<M> { index: u64, msg: M }
+fn a_worker(box: std.sync.Channel<At<Msg>>, size: u64) -> u64 {
+    let states: Vec<u64> = []
+    for _ in 0..size { states.push(0) }
+    while (try box.recv()) is .Ok(at) { let At { index, msg } = move at; count(mut states[index], move msg) }
+    let sum = 0
+    for s in states { sum += s }
+    sum
+}
+fn a_send(boxes: Vec<std.sync.Channel<At<Msg>>>, id: u64, move msg: Msg) {
+    let w = boxes.len()
+    match boxes[id % w].send(move At<Msg> { index: id / w, msg: move msg }) {
+        .Ok(_) => (),
+        .Err(.Full { item }) | .Err(.Closed { item }) => { let At { index: _, msg } = move item; Message.decline(move msg) },
+    }
+}
+fn a_run(workers: u64, actors: u64, body: Vec<std.sync.Channel<At<Msg>>> -> () from { body }) -> u64 needs { std.tasks.Tasks } {
+    let boxes: Vec<std.sync.Channel<At<Msg>>> = []
+    for _ in 0..workers { boxes.push(std.sync.Channel.new<At<Msg>>(1024)) }
+    let r = scope {
+        let t = fork { let sum = 0; for n in std.tasks.for_n_bounded<u64>(workers, workers, { i => a_worker(boxes[i], actors / workers + 1) }) { sum += n }; sum }
+        body(boxes)
+        for i in 0..workers { boxes[i].close() }
+        match t.join() { .Ok(n) => n, _ => 0 }
+    }
+    for b in move boxes { b.close_drain { move at => let At { index: _, msg } = move at; Message.decline(move msg) } }
+    r
+}
+fn a_ask(boxes: Vec<std.sync.Channel<At<Msg>>>, id: u64) -> u64 {
+    let slot = new_slot<u64>()
+    defer drop_slot(move slot)
+    a_send(boxes, id, Msg.Total(Reply<u64> { slot: slot.share() }))
+    (try wait_answer(slot, .None)).ok() ?? 0
+}
+
+
+// ---- S: scheduled. An actor's inbox and its state sit behind one lock.
+struct Desk { items: Vec<Msg>, state: Option<u64>, ready: bool }
+struct Crew { searching: std.sync.Atomic<u32>, sleeping: std.sync.Atomic<u32>, wakes: std.sync.Atomic<u64> }
+const ROOM: u64 = 64
+
+/// Puts `msg` in the inbox. `.Some(true)`: the actor must be queued. `.None`: no room, `msg` is put back in `one`.
+fn s_put(desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut one: Option<Msg>) -> Option<bool> {
+    desk.with_mutex { mut d =>
+        if d.items.len() >= ROOM { .None }
+        else {
+            match move std.mem.replace(mut one, .None) { .Some(m) => d.items.push(move m), .None => () }
+            let was = d.ready
+            d.ready = true
+            Option<bool>.Some(!was)
+        }
+    }
+}
+fn s_send(desks: Vec<std.sync.Shared<std.sync.Mutex<Desk>>>, runq: std.sync.Channel<u64>, bell: std.sync.Channel<u64>, crew: Crew, id: u64, move msg: Msg) {
+    let one: Option<Msg> = .Some(move msg)
+    let nap = std.sync.WaitFlag.new()
+    loop {
+        match s_put(desks[id], mut one) {
+            .Some(true) => { s_queue(runq, bell, crew, id); break },
+            .Some(false) => break,
+            .None => { let _ = nap.wait_timeout(20_000); () },
+        }
+    }
+    match move one { .Some(m) => Message.decline(move m), .None => () }
+}
+fn s_queue(runq: std.sync.Channel<u64>, bell: std.sync.Channel<u64>, crew: Crew, id: u64) {
+    let _ = runq.send(id)
+    ring(bell, crew)
+}
+/// Wakes one worker, unless one is already looking for work or none sleeps.
+fn ring(bell: std.sync.Channel<u64>, crew: Crew) {
+    std.sync.fence(std.sync.Ordering.SeqCst)
+    if crew.sleeping.load(std.sync.Ordering.SeqCst) == 0 || crew.searching.load(std.sync.Ordering.SeqCst) != 0 { return }
+    let (_, mine) = crew.searching.compare_exchange(0, 1, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst)
+    if mine { let _ = crew.wakes.fetch_add(1, std.sync.Ordering.Relaxed); let _ = bell.try_send(1); () }
+}
+/// One turn: takes the inbox and the state, handles everything, puts the state back. True if more came in.
+fn s_turn(desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut batch: Vec<Msg>) -> bool {
+    let state: Option<u64> = .None
+    desk.with_mutex { mut d =>
+        std.mem.swap(mut d.items, mut batch)
+        std.mem.swap(mut d.state, mut state)
+    }
+    let s = state ?? 0
+    batch.reverse()
+    while (try batch.pop()) is .Ok(m) { count(mut s, move m) }
+    state = .Some(s)
+    desk.with_mutex { mut d =>
+        std.mem.swap(mut d.state, mut state)
+        if d.items.len() == 0 { d.ready = false }
+        d.ready
+    }
+}
+const LOOKS: u64 = 3000
+fn s_find(runq: std.sync.Channel<u64>) -> Option<u64> {
+    for _ in 0..LOOKS { if runq.try_recv() is .Ok(id) { return .Some(id) } }
+    .None
+}
+/// A worker holds the one `searching` ticket while it looks. It gives it up when it finds work, and then
+/// rings if there's more, or when it goes to sleep.
+fn s_worker(desks: Vec<std.sync.Shared<std.sync.Mutex<Desk>>>, runq: std.sync.Channel<u64>, bell: std.sync.Channel<u64>, crew: Crew) {
+    let batch: Vec<Msg> = []
+    let ticket = false
+    loop {
+        let found: Option<u64> = runq.try_recv().ok()
+        if found is .None {
+            if !ticket {
+                let (_, mine) = crew.searching.compare_exchange(0, 1, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst)
+                ticket = mine
+            }
+            if ticket { found = s_find(runq) }
+        }
+        match found {
+            .Some(id) => {
+                if ticket {
+                    ticket = false
+                    crew.searching.store(0, std.sync.Ordering.SeqCst)
+                    if runq.len() > 0 { ring(bell, crew) }
+                }
+                // A full queue must never block a worker: it takes another turn itself instead.
+                while s_turn(desks[id], mut batch) {
+                    if runq.try_send(id) is .Ok(_) { ring(bell, crew); break }
+                }
+            },
+            .None => {
+                let _ = crew.sleeping.fetch_add(1, std.sync.Ordering.SeqCst)
+                if ticket { ticket = false; crew.searching.store(0, std.sync.Ordering.SeqCst) }
+                std.sync.fence(std.sync.Ordering.SeqCst)
+                let open = true
+                if runq.len() == 0 {
+                    match try bell.recv() { .Ok(_) => ticket = true, .Err(_) => open = false }
+                }
+                let _ = crew.sleeping.fetch_sub(1, std.sync.Ordering.SeqCst)
+                if !open && runq.len() == 0 { break }
+            },
+        }
+    }
+    for m in move batch { Message.decline(move m) }
+}
+
+
+fn s_ask(desks: Vec<std.sync.Shared<std.sync.Mutex<Desk>>>, runq: std.sync.Channel<u64>, bell: std.sync.Channel<u64>, crew: Crew, id: u64) -> u64 {
+    let slot = new_slot<u64>()
+    defer drop_slot(move slot)
+    s_send(desks, runq, bell, crew, id, Msg.Total(Reply<u64> { slot: slot.share() }))
+    (try wait_answer(slot, .None)).ok() ?? 0
+}
+fn drop_desk(move d: std.sync.Shared<std.sync.Mutex<Desk>>) {
+    std.sync.Shared.release_mutex_with<Desk>(move d) { move d => let Desk { items, state: _, ready: _ } = move d; for m in move items { Message.decline(move m) } }
+}
+
+// ---- loads. `kind`: 0 even, 1 half of the messages to one actor, 2 one actor gets a 1 ms message now and then
+fn target(i: u64, kind: u64) -> u64 { if kind == 1 && i % 2 == 0 { 0 } else { i * 7919 % 10_000 } }
+struct Out { ns: u64, sum: u64, p50: u64, p99: u64 }
+fn times(mut t: Vec<u64>, ns: u64, sum: u64) -> Out {
+    t.sort()
+    if t.len() == 0 { return Out { ns, sum, p50: 0, p99: 0 } }
+    Out { ns, sum, p50: t[t.len() / 2], p99: t[t.len() * 99 / 100] }
+}
+fn msg(work: u64) -> Msg { if work == 0 { Msg.Add(1) } else { Msg.Slow(work) } }
+
+fn s_run(workers: u64, n: u64, kind: u64, work: u64) -> (Out, u64) needs { std.tasks.Tasks } {
+    let desks: Vec<std.sync.Shared<std.sync.Mutex<Desk>>> = []
+    for _ in 0..10_000 { desks.push(std.sync.Shared.new_mutex(Desk { items: [], state: .Some(0), ready: false })) }
+    let runq = std.sync.Channel.new<u64>(4096)
+    let bell = std.sync.Channel.new<u64>(64)
+    let crew = Crew { searching: std.sync.Atomic.new<u32>(0), sleeping: std.sync.Atomic.new<u32>(0), wakes: std.sync.Atomic.new<u64>(0) }
+    let t: Vec<u64> = []
+    let start = std.perf.now_ns()
+    scope {
+        let task = fork { let _ = std.tasks.for_n_bounded<u64>(workers, workers, { _ => { s_worker(desks, runq, bell, crew); 0 } }); () }
+        if kind == 2 {
+            for i in 0..n {
+                if i % 50 == 0 { s_send(desks, runq, bell, crew, 0, Msg.Slow(1_000_000)) }
+                let a = std.perf.now_ns()
+                let _ = s_ask(desks, runq, bell, crew, 1 + i * 7919 % 9_999)
+                t.push(std.perf.now_ns() - a)
+            }
+        } else { for i in 0..n { s_send(desks, runq, bell, crew, target(i, kind), msg(work)) } }
+        bell.close()
+        task.join_ok()
+    }
+    let ns = std.perf.now_ns() - start
+    let sum = 0
+    for d in desks { sum += d.with_mutex { mut d => d.state ?? 0 } }
+    for d in move desks { drop_desk(move d) }
+    runq.release()
+    bell.release()
+    (times(mut t, ns / n, sum), crew.wakes.load(std.sync.Ordering.Relaxed))
+}
+fn a_load(workers: u64, n: u64, kind: u64, work: u64) -> Out needs { std.tasks.Tasks } {
+    let t: Vec<u64> = []
+    let start = std.perf.now_ns()
+    let sum = a_run(workers, 10_000) { b =>
+        if kind == 2 {
+            for i in 0..n {
+                if i % 50 == 0 { a_send(b, 0, Msg.Slow(1_000_000)) }
+                let a = std.perf.now_ns()
+                let _ = a_ask(b, 1 + i * 7919 % 9_999)
+                t.push(std.perf.now_ns() - a)
+            }
+        } else { for i in 0..n { a_send(b, target(i, kind), msg(work)) } }
+    }
+    times(mut t, (std.perf.now_ns() - start) / n, sum)
+}
+fn line(name: str, workers: u64, n: u64, kind: u64, work: u64) needs { std.tasks.Tasks, std.sys.Stdio } {
+    let a = a_load(workers, n, kind, work)
+    let (s, wakes) = s_run(workers, n, kind, work)
+    if kind == 2 { std.sys.Stdio.eprintln("$name w=$workers | pinned p50 ${a.p50} p99 ${a.p99} | sched p50 ${s.p50} p99 ${s.p99} ns, wakes $wakes") }
+    else { std.sys.Stdio.eprintln("$name w=$workers | pinned ${a.ns} | sched ${s.ns} ns/msg, wakes $wakes | sums ${a.sum} ${s.sum}") }
+}
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } {
+        for w in [1u64, 2, 4, 8] {
+            for _ in 0..2 {
+                line("even empty   ", w, 1_000_000, 0, 0)
+                line("even 2us     ", w, 50_000 * w, 0, 2_000)
+                line("hot 2us      ", w, 50_000 * w, 1, 2_000)
+                line("slow neighbour", w, 5_000, 2, 0)
+            }
+        }
+    }
+}

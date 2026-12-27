@@ -1,5 +1,0 @@
-/// Small programs, one per file. The docs quote them, so what you read there compiles.
-Package {
-    name: "examples"
-    deps: [Dep { name: "pulse", source: .Path { path: ".." } }]
-}
