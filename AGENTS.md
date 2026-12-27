@@ -1,6 +1,6 @@
 # pulse
 
-Fast, lightweight actors for Blood. The library is three files: `lib.blood`, `pool.blood` for thousands of actors, and `watch.blood` for news of those that ended.
+Fast, lightweight actors for Blood. The library is four files: `lib.blood`, `pool.blood` for thousands of actors, `watch.blood` for news of those that ended, and `later.blood` for messages an actor sends itself.
 
 - How to use it: [README.md](README.md) and [docs/](docs/guide.md).
 - Why things are the way they are, and what is next: [wiki/index.md](wiki/index.md). Resuming work? Start with [wiki/status.md](wiki/status.md).

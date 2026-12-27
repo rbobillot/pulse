@@ -1,7 +1,7 @@
 ---
 kind: module
 description: How spawn, ask and the pool work inside, and the invariants a change must keep.
-paths: [lib.blood, lib_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood]
+paths: [lib.blood, lib_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood]
 checked: 52f8fba
 ---
 
@@ -50,11 +50,21 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 1. The message goes in the watcher's inbox, as a `Watch` with a number that this pool never used before.
 2. The other actor gets a `Notice`: the watcher's `Hub`, seat and number. If it had already ended, the message moves to the inbox right here, and the rest doesn't happen.
 3. When an actor ends, `end_actor` releases its state, then `tell_watcher` leaves a `Ticket` in each hub and calls a worker.
-4. `next_turn` looks for tickets first. `deliver` finds the seat, and the watch by its number, and moves the message to the inbox. If the seat has another actor by then, the number isn't there.
+4. `next_turn` looks for tickets first. `deliver` finds the seat and the place of the message, and moves it to the inbox. If the seat has another actor by then, the number at that place is another one.
 
 The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other.
 
 The inbox of every actor is kept small, because its size costs speed ([decision 10](decisions/0010-news-of-actors-that-ended.md)). What few of them need is in `Aside`.
+
+## What happens in `me.after`
+
+1. The message is put aside in the actor's inbox, as for a watch. Its ticket goes in `dues`, a heap sorted by time, and `next` says when the first is due.
+2. A worker without work goes to `sleep`. If nobody watches the clock until `next`, it does, and writes that time in `watched`. The others sleep without a limit.
+3. A worker that sets an earlier time calls one that sleeps, so that it watches until then.
+4. A worker that slept or searched, and then got work, calls another one if nobody watches (`pass_clock`).
+5. Whoever sees that `next` has passed, in `next_turn`, turns what is due into tickets for `deliver`.
+
+[Decision 12](decisions/0012-reminders.md) has the reasons and the numbers.
 
 ## Invariants
 
@@ -82,6 +92,8 @@ For the pool:
 | An actor closes its inbox under the lock where it decides to end | News could revive it, and its seat would be freed twice | `news doesn't revive an actor that is ending` |
 | Old news needs no ticket | The watcher could end before the ticket arrives | `old news reaches a watcher whose last address is gone` |
 | An actor started in a closed pool has ended | Its watcher would wait for ever | `an actor started in a cancelled pool counts as ended` |
+| While a worker sleeps and a ticket is due later, one watches the clock | A reminder would wait for a busy worker | `a reminder comes while a worker is free` |
+| A pool never waits for the clock | A program could take an hour to end | `a pool doesn't wait for reminders` |
 | The number of a watch is never used again | The next actor in the seat would get its news | `news is only for the one who watched` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |
 | A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts`, `a worker that leaves late still pays the debts` |

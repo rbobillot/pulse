@@ -9,6 +9,7 @@
 | Work that grows, or actors that know each other | [Actors that start actors](#actors-that-start-actors) |
 | Rooms and users, orders and stocks | [Several types of actors](#several-types-of-actors) |
 | Someone leaves, or a job is over | [Know when an actor ends](#know-when-an-actor-ends) |
+| A reminder, or a limit on silence | [Do something later](#do-something-later) |
 | A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
 
 ## A question that carries data
@@ -222,6 +223,30 @@ Let messages between pools go one way, from the inner pool to the outer one. The
 - Don't put `other`'s address in `msg`: the message waits with it, so `other` can't end by losing its last one. Use a name or a number.
 
 The whole program is [`examples/desk.blood`](../examples/desk.blood).
+
+## Do something later
+
+`me.after(delay, msg)` sends you `msg` once `delay` has passed. This chat closes when nobody has spoken for a while. The reminder carries how many messages there were, so it can tell whether one came in the meantime:
+
+```blood
+        .WhenQuiet(reply) => me.after(QUIET, Msg.Check { said, reply }),
+        .Check { said: before, reply } => {
+            // Somebody spoke in the meantime: look again later.
+            if said > before { return me.after(QUIET, Msg.Check { said, reply }) }
+            reply.send(said)
+            me.stop()
+        },
+```
+
+- The message never comes too early. It can come late when all workers are busy.
+- It gets in even when your mailbox is full.
+- You can't take it back. Put a number in it, as here, and ignore it if things have changed.
+- It keeps nobody alive. If the actor or its pool ends first, the message is declined.
+- For something regular, call `me.after` again each time it comes.
+
+A pool needs no extra thread for this, and hundreds of thousands can wait at once. In tests on `std.tasks.Tasks.Deterministic`, an hour passes at once, and always in the same way.
+
+The whole program is [`examples/quiet.blood`](../examples/quiet.blood).
 
 ## Read the state at the end
 

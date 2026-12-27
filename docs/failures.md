@@ -86,6 +86,10 @@ A trap, such as a division by zero or an overflow, ends the whole program with e
 
 For failures you expect, make them part of the conversation: answer with a `Result`, or decline.
 
+## `unsupported budget` when you build
+
+Blood gives up on two types of messages that hold each other's addresses, such as a `Room` message with a `Ref` to a user and a `User` message with a `Ref` to a room. Use one pool, with one `enum` for all the messages and one for the states. A type can hold as many addresses of its own kind as you like.
+
 ## Deadlocks
 
 These wait forever:

@@ -62,3 +62,11 @@ It counted tries, and failed once on a busy machine: a cancelled actor took up t
 ## [2026-12-27] decision | no restart API
 
 A handler that catches a failure and replaces its state does all that [#8](https://github.com/rbobillot/pulse/issues/8) asked for ([decision 11](decisions/0011-no-restart-api.md)). It's an example and a section in the docs.
+
+## [2026-12-27] build | `me.after`
+
+An actor can send itself a message for later ([decision 12](decisions/0012-reminders.md)). A ticket now knows the place of its message.
+
+## [2026-12-27] found | types that hold each other's addresses
+
+Blood refuses two types of messages that hold each other's addresses, in 0.2.0 and 0.3.0 too. It's in [the docs](../docs/failures.md#unsupported-budget-when-you-build) and the backlog.
