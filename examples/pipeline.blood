@@ -1,0 +1,52 @@
+/// Two actors in a row: one parses lines, the other adds up the numbers it finds.
+/// Run it: `blood run examples.pipeline.main`
+namespace examples.pipeline
+
+enum Sum { Add(u64), Total(pulse.Reply<u64>) }
+
+impl pulse.Message for Sum {
+    fn decline(move msg: Sum) {
+        match move msg {
+            .Add(_) => (),
+            .Total(reply) => reply.decline(),
+        }
+    }
+}
+
+struct Line { text: str }
+
+/// Nobody waits for a line, so there's nothing to decline.
+impl pulse.Message for Line { fn decline(move _line: Line) {} }
+
+fn add_up(mut total: u64, move msg: Sum) {
+    match move msg {
+        .Add(n) => total += n,
+        .Total(reply) => reply.send(total),
+    }
+}
+
+fn feed(parser: pulse.Ref<Line>) fails { pulse.Error } {
+    for text in ["12", "oops", "30"] { parser.send(Line { text: text.clone() })? }
+}
+
+/// Runs the parser until every line is handled, then asks for the total.
+fn parse_into(sum: pulse.Ref<Sum>) -> u64 needs { std.tasks.Tasks, std.sys.Stdio } fails { pulse.Error } {
+    let fed = pulse.spawn(0, 8, { mut skipped: u64, move line: Line =>
+        let number: Option<u64> = try line.text.parse_u64()
+        if number is .Some(n) {
+            sum.send(Sum.Add(n)) catch { e => std.sys.Stdio.eprintln("lost $n: $e") }
+        } else {
+            skipped += 1
+            std.sys.Stdio.eprintln("skipped $skipped: ${line.text}")
+        }
+    }) { parser => try feed(parser) }
+    fed?
+    sum.ask({ move reply => Sum.Total(reply) })?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let total = pulse.spawn(0, 8, add_up) { sum => try parse_into(sum) }
+        std.sys.Stdio.eprintln("total: ${total?}")
+    }
+}

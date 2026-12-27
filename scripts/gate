@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The one command that proves the repository is healthy.
+# One step at a time: Blood commands started together fail with "superseded by a newer owner".
+set -uo pipefail
+cd "$(dirname "$0")/.."
+failed=0
+
+step() {
+  local name=$1 out; shift
+  if out=$("$@" 2>&1); then echo "ok    $name"
+  else echo "FAIL  $name"; tail -n 40 <<<"$out" | sed 's/^/      /'; failed=1; fi
+}
+
+# Runs one example and compares everything it prints with the text on standard input.
+example() {
+  local want got; want=$(cat)
+  got=$(timeout 60 blood run "examples.$1.main" 2>&1 | grep -v '^warning: ignoring ')
+  if [ "$got" = "$want" ]; then echo "ok    example $1"
+  else echo "FAIL  example $1"; diff <(echo "$want") <(echo "$got") | sed 's/^/      /'; failed=1; fi
+}
+
+# The docs quote real code: a Blood snippet that is not in a tracked file fails.
+docs() {
+  local out; out=$("$hemadoc" check --strict --config wiki/hemadoc.toml 2>&1) || { echo "$out"; return 1; }
+  if grep -E 'snippet-unlinked' <<<"$out" | grep -vE '`(sh|console|text|toml)`'; then return 1; fi
+}
+
+step check blood check
+step lint blood lint
+step test blood test
+
+example counter <<'OUT'
+got 40
+got 2
+total: 42
+OUT
+example pipeline <<'OUT'
+skipped 1: oops
+total: 42
+OUT
+example workers <<<'total: 210'
+example rooms <<<'room 7 has 3 posts'
+example busy <<'OUT'
+ask: it said no
+after stop, ask: it had stopped
+after stop, offer: stopped
+OUT
+
+# https://github.com/rbobillot/hemadoc. Set HEMADOC when it isn't in your PATH.
+hemadoc=${HEMADOC:-$(command -v hemadoc || true)}
+if [ -n "$hemadoc" ]; then step docs docs
+else echo "skip  docs: hemadoc not found"; fi
+
+[ $failed = 0 ] && echo "gate: green" || { echo "gate: red"; exit 1; }

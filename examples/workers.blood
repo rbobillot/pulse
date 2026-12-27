@@ -1,0 +1,55 @@
+/// Several tasks that talk to one actor. Run it: `blood run examples.workers.main`
+namespace examples.workers
+
+enum Msg { Done(u64), Total(pulse.Reply<u64>) }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Done(_) => (),
+            .Total(reply) => reply.decline(),
+        }
+    }
+}
+
+fn tally(mut total: u64, move msg: Msg) {
+    match move msg {
+        .Done(n) => total += n,
+        .Total(reply) => reply.send(total),
+    }
+}
+
+fn report(r: pulse.Ref<Msg>, from: u64) fails { pulse.Error } {
+    for n in from..from + 10 { r.send(Msg.Done(n))? }
+}
+
+/// A worker takes one address, reports its work, then releases it.
+fn work(addresses: std.sync.Channel<pulse.Ref<Msg>>, from: u64) needs { std.sys.Stdio } {
+    if (try addresses.recv()) is .Ok(r) {
+        report(r, from) catch { e => std.sys.Stdio.eprintln("worker $from ended early: $e") }
+        r.release()
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let addresses = std.sync.Channel.new<pulse.Ref<Msg>>(2)
+        let total = pulse.spawn(0, 8, tally) { r =>
+            for _ in 0..2 {
+                match addresses.try_send(r.share()) {
+                    .Ok(_) => (),
+                    .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
+                }
+            }
+            scope {
+                let a = fork { work(addresses, 1) }
+                let b = fork { work(addresses, 11) }
+                a.join_ok()
+                b.join_ok()
+            }
+            try r.ask({ move reply => Msg.Total(reply) })
+        }
+        addresses.close_drain { move r => r.release() }
+        std.sys.Stdio.eprintln("total: ${total?}")
+    }
+}
