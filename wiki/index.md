@@ -20,7 +20,7 @@ Notes for whoever works on pulse, people or agents. Read this page, then the one
 | Know which Blood limits shape the code | [blood-issues.md](blood-issues.md) |
 | Avoid a mistake we already made | [lessons.md](lessons.md) |
 | See what happened and when | [log.md](log.md) |
-| Write in this wiki | the [wiki-maintain skill](../.agents/skills/wiki-maintain/SKILL.md) |
+| Write in this wiki | the [wiki-maintain skill](../.claude/skills/wiki-maintain/SKILL.md) |
 
 ## Why is it like this?
 

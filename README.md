@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <b>Private state, a mailbox, one message at a time. For one actor or a million.</b><br>
-  An actor library for <a href="https://github.com/anomalyco/blood">Blood</a>. No locks to take, no reply to forget.
+  <b>One actor or a million, on a handful of threads.</b><br>
+  An actor library for <a href="https://github.com/anomalyco/blood">Blood</a>, with no locks to take and no reply to forget.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 ## A first actor
 
-An actor is a starting state and a function. This one counts:
+An actor is a starting state and a function that handles one message at a time. This one counts. `Msg` lists its messages, a `Ref` is its address, and a `reply` carries one answer back:
 
 ```blood
 /// The actor: its state, and one message at a time.
@@ -63,6 +63,23 @@ rejected linear_not_consumed: a `linear` value must be consumed exactly once
 22 |         .Total(reply) => (),
 ```
 
+## Add it to your project
+
+```sh
+blood new myapp && cd myapp   # or go to a project you have
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --branch=main --caps=Scheduler
+```
+
+`--caps=Scheduler` lets pulse start tasks, which is what actors run on. Then [write an actor](docs/guide.md).
+
+**Or ask your agent.** Paste this into Claude Code, Codex, Cursor or another one, in your repository:
+
+```text
+Add actors to this Blood project with pulse. Read these first:
+https://raw.githubusercontent.com/rbobillot/pulse/main/docs/guide.md
+https://raw.githubusercontent.com/rbobillot/pulse/main/docs/patterns.md
+```
+
 ## Ten thousand actors, four threads
 
 One actor per room, user or connection? Start them in a pool. They share a few workers, and a slow one only delays itself:
@@ -94,7 +111,7 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 | Send a message | 13-34 ns | 47-61 ns |
 | Ask, and get the answer | 0.2 µs | 0.3 µs |
 | Start an actor in a pool | 24-48 ns | 0.2 µs |
-| Memory of an idle actor in a pool | 205 bytes | 177 bytes |
+| Memory of an actor in a pool, before its first message | 205 bytes | 177 bytes |
 | Slowest 1% of answers, next to an actor stuck for 1 ms | 0.5-1.2 µs | 1.1-4.5 µs |
 
 The last row is for 10,000 actors on 4 workers. Try it on your machine: `blood build bench.crowd.main -o crowd && ./crowd`. How we measured, and what didn't work, is in decisions [6](wiki/decisions/0006-answers-without-sleeping.md) and [8](wiki/decisions/0008-the-pool.md).
@@ -104,32 +121,10 @@ The last row is for 10,000 actors on 4 workers. Try it on your machine: `blood b
 | | |
 |---|---|
 | **No runaway queues** | Mailboxes have a fixed size, and a full one makes senders wait |
-| **No strays** | An actor ends with the block that started it, after finishing its queue |
+| **No strays** | An actor never outlives the block that started it, and finishes its queue first |
 | **Real work in handlers** | They can print, read files and use other services |
 | **Failures with a reason** | `Stopped`, `Declined`, `Cancelled` or `TimedOut`, and [what each one means](docs/failures.md) |
 | **Tests you can repeat** | Actors also run on Blood's deterministic tasks, where a seed fixes the order |
-
-## Add it to your project
-
-In your `package.blood`:
-
-```text
-deps: [Dep {
-    name: "pulse"
-    source: .Git { url: "https://github.com/rbobillot/pulse", branch: "main" }
-    caps: [.Scheduler]
-}]
-```
-
-Then run `blood pkg lock`. Actors run on tasks, so `caps` must allow `.Scheduler`: without it, the build fails inside `pulse.spawn`.
-
-**Or ask your agent.** Paste this into Claude Code, Codex, Cursor or another one, in your repository:
-
-```text
-Add actors to this Blood project with pulse. Read these first:
-https://raw.githubusercontent.com/rbobillot/pulse/main/docs/guide.md
-https://raw.githubusercontent.com/rbobillot/pulse/main/docs/patterns.md
-```
 
 ## Docs
 

@@ -1,0 +1,59 @@
+/// A question that carries data: may I withdraw this much? Run it: `blood run examples.bank.main`
+namespace examples.bank
+
+enum Msg {
+    Withdraw { amount: u64, reply: pulse.Reply<bool> },
+    Balance(pulse.Reply<u64>),
+}
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Withdraw { amount: _, reply } => reply.decline(),
+            .Balance(reply) => reply.decline(),
+        }
+    }
+}
+
+/// An account. Its balance never goes below zero, however many tasks withdraw at once.
+fn account(mut balance: u64, move msg: Msg) {
+    match move msg {
+        .Withdraw { amount, reply } => {
+            let accepted = amount <= balance
+            if accepted { balance -= amount }
+            reply.send(accepted)
+        },
+        .Balance(reply) => reply.send(balance),
+    }
+}
+
+fn withdraw(from: pulse.Ref<Msg>, amount: u64) -> bool fails { pulse.Error } {
+    from.ask({ move reply => Msg.Withdraw { amount, reply } })?
+}
+
+/// Two people share an account of 100, and each wants 60. Returns how many got it, and what is left.
+fn shop(shared: pulse.Ref<Msg>) -> (u64, u64) needs { std.tasks.Tasks } fails { pulse.Error } {
+    let (one, other) = scope {
+        let one = fork { try withdraw(shared, 60) }
+        let other = fork { try withdraw(shared, 60) }
+        (one.join_ok(), other.join_ok())
+    }
+    let served = (if one? { 1u64 } else { 0 }) + (if other? { 1u64 } else { 0 })
+    (served, shared.ask({ move reply => Msg.Balance(reply) })?)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let day = pulse.spawn(100, 8, account) { shared => try shop(shared) }
+        let (served, left) = day?
+        std.sys.Stdio.eprintln("served: $served, left: $left")
+    }
+}
+
+test "only one of them gets it, whatever the order" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let day = pulse.spawn(100, 8, account) { shared => try shop(shared) }
+        assert day is .Ok(got) && got == (1u64, 40u64)
+    }
+}

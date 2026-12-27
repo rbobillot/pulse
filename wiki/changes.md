@@ -22,7 +22,7 @@ Add the variant to `Error` in `lib.blood`, then the table in [When things fail](
 
 ## Make something faster
 
-Measure before and after with `bench/speed.blood`, or `bench/crowd.blood` for the pool, as the [performance role](../.agents/roles/performance.md) says. Put what you tried in a decision page, failures included.
+Measure before and after with `bench/speed.blood`, or `bench/crowd.blood` for the pool, as the [performance role](../.claude/agents/performance.md) says. Put what you tried in a decision page, failures included.
 
 ## Change an example
 

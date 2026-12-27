@@ -2,10 +2,31 @@
 
 | You have | Use |
 |---|---|
+| To ask about something in particular | [A question that carries data](#a-question-that-carries-data) |
 | Steps that follow each other | [One actor feeds another](#one-actor-feeds-another) |
 | Work done in parallel, one result | [Several tasks, one actor](#several-tasks-one-actor) |
 | One actor per user, room or connection | [Thousands of actors](#thousands-of-actors) |
 | A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
+
+## A question that carries data
+
+Put the data next to the reply. An account answers whether it accepts a withdrawal:
+
+```blood
+        .Withdraw { amount, reply } => {
+            let accepted = amount <= balance
+            if accepted { balance -= amount }
+            reply.send(accepted)
+        },
+```
+
+```blood
+fn withdraw(from: pulse.Ref<Msg>, amount: u64) -> bool fails { pulse.Error } {
+    from.ask({ move reply => Msg.Withdraw { amount, reply } })?
+}
+```
+
+The check and the change happen in one message, so nobody can withdraw in between. The whole program is [`examples/bank.blood`](../examples/bank.blood).
 
 ## One actor feeds another
 

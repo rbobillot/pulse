@@ -1,6 +1,13 @@
 # Write an actor
 
-This page builds the counter from [`examples/counter.blood`](../examples/counter.blood), one piece at a time.
+This page builds the counter from [`examples/counter.blood`](../examples/counter.blood), one piece at a time. To follow along, make a project and add pulse to it:
+
+```sh
+blood new myapp && cd myapp
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --branch=main --caps=Scheduler
+```
+
+The pieces go in its `main.blood`, below the `namespace` line and in place of the rest. `--caps=Scheduler` lets pulse start tasks: without it, the build fails inside `pulse.spawn`.
 
 ## 1. List the messages
 
@@ -53,20 +60,26 @@ fn talk(counter: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {
 }
 ```
 
+A question can carry data too, next to its reply: [is this withdrawal accepted?](patterns.md#a-question-that-carries-data)
+
 Messages from one sender arrive in the order it sent them. So the answer counts both numbers.
 
 ## 4. Start it
 
 ```blood
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
     provide { std.tasks.PoolTasks } {
         let total = pulse.spawn(0, 8, count) { counter => try talk(counter) }
         std.sys.Stdio.eprintln("total: ${total?}")
     }
+}
 ```
+
+`blood run` prints `got 40`, `got 2`, then `total: 42`.
 
 `spawn` takes the starting state, the size of the mailbox and the handler. The block gets the actor's address, a `pulse.Ref`, and its result is the result of `spawn`.
 
-Keep the conversation in a function such as `talk`, and call it with `try`. Blood doesn't let the block itself fail with `?`.
+Keep the conversation in a function such as `talk`. A `?` can't leave the block, so `try` turns a failure into a value there, the block returns it, and `?` comes after `spawn`.
 
 **The size of the mailbox** is how many messages can wait. When it's full, `send` waits for room, which slows a fast sender down to the pace of the actor. A small number is a good start.
 
@@ -80,6 +93,18 @@ The lower path is for [cancelled tasks](failures.md#cancelled-tasks).
 
 ## Test it
 
-Give the test `std.tasks.Tasks.Deterministic` instead of `std.tasks.PoolTasks`. The actor then runs on fibers in a repeatable order. pulse tests itself on both.
+Give the test `std.tasks.Tasks.Deterministic` instead of `std.tasks.PoolTasks`. Tasks then take turns in an order that `seed` decides, so a failure can be repeated. Here two tasks withdraw 60 each from an account of 100:
+
+```blood
+test "only one of them gets it, whatever the order" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let day = pulse.spawn(100, 8, account) { shared => try shop(shared) }
+        assert day is .Ok(got) && got == (1u64, 40u64)
+    }
+}
+```
+
+`blood test` tries a few seeds, and `blood test --seeds 100` a hundred. This one is from [`examples/bank.blood`](../examples/bank.blood).
 
 Next: [patterns](patterns.md), for more than one actor, or thousands.

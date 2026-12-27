@@ -22,6 +22,7 @@ All reproduced with Blood 0.0.25 on Linux x86-64, except where noted.
 | A waiting task holds a thread, so about 253 can wait at once ([#1881](https://github.com/anomalyco/blood/issues/1881)). Reported there, not reproduced here | Start 1,000 tasks that wait on a channel | [The pool](../docs/patterns.md#thousands-of-actors) |
 | `scope_cancelled()` stays false under `Tasks.Deterministic`, though a cancelled wait does end | In `wait_answer`, always use `cancelled_or`: `a cancelled ask says Cancelled, not TimedOut` fails | Test cancellation on threads. `ask` without a limit doesn't rely on it |
 | Channels have no send with a time limit | `blood map std.sync` | `ask_timeout` tries again until time is up |
+| A package from git can't contain a symbolic link | Commit one, then `blood pkg lock` in a project that depends on it: `refusing to export symbolic link from Git tree` | Roles and skills are real files in `.claude/`, which Cursor reads too. The gate installs pulse through git |
 | Blood commands started together fail with `superseded by a newer owner` | `blood lint` and `blood test` at once | `scripts/gate` runs one at a time |
 
 ## A fork in a loop

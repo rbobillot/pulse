@@ -55,7 +55,7 @@ Blood cancels a task when, for example, another branch of a `race` wins. An acto
 
 Only a question tells its sender. A plain message that was already queued is dropped, although its `send` succeeded. When you need to know that a message was handled, make it a question.
 
-An actor that is waiting for a message notices the cancellation when its `spawn` or `pool` block ends, or earlier. A handler that never returns can't be cancelled.
+An actor that is waiting for a message notices the cancellation at the latest when its `spawn` or `pool` block ends. A handler that never returns can't be cancelled.
 
 ## Crashes
 

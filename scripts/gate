@@ -42,9 +42,24 @@ stale() {
   done
 }
 
+# A project that gets pulse through git, as users do. Blood refuses a package that contains a symbolic
+# link, for example, and nothing else here would notice. It installs what is committed.
+install() (
+  repo=$PWD
+  dir=$(mktemp -d) || return 1
+  git clone -q --bare . "$dir/pulse.git" && git -C "$dir/pulse.git" update-ref refs/heads/gate "$(git rev-parse HEAD)" || return 1
+  blood new "$dir/app" --name=app && cd "$dir/app" || return 1
+  blood pkg add "file://$dir/pulse.git" --name=pulse --branch=gate --caps=Scheduler || return 1
+  sed 's/^namespace .*/namespace app/' "$repo/examples/counter.blood" > main.blood
+  out=$(timeout 60 blood run app.main 2>&1); echo "$out"
+  grep -qx 'total: 42' <<<"$out"
+)
+
 step check blood check
 step lint blood lint
 step test blood test
+
+step install install
 
 example counter <<'OUT'
 got 40
@@ -57,6 +72,7 @@ total: 42
 OUT
 example workers <<<'total: 210'
 example rooms <<<'room 7 has 3 posts'
+example bank <<<'served: 1, left: 40'
 example busy <<'OUT'
 ask: it said no
 after stop, ask: it had stopped
