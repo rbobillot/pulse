@@ -36,3 +36,4 @@ Notes for whoever works on pulse, people or agents. Read this page, then the one
 | [0008](decisions/0008-the-pool.md) | A pool gives out ordinary addresses, and ends when nothing is left to do |
 | [0009](decisions/0009-states-that-hold-addresses.md) | With `pool_with`, a state can hold addresses, and a function of yours frees it |
 | [0010](decisions/0010-news-of-actors-that-ended.md) | The watched actor knows its watchers by number, so they can be of any type |
+| [0011](decisions/0011-no-restart-api.md) | An actor that fails starts again in its own handler, without an API |

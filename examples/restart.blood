@@ -1,0 +1,59 @@
+/// A connection that breaks now and then. Its actor starts again with a fresh state, and gives up at the
+/// third failure. Run it: `blood run examples.restart.main`
+namespace examples.restart
+
+enum Msg { Send { n: u64, reply: pulse.Reply<u64> } }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg { .Send { n: _, reply } => reply.decline() }
+    }
+}
+
+struct Link { sent: u64, failures: u64 }
+
+enum LinkError { Broken }
+
+const LIMIT: u64 = 3
+
+fn send(mut link: Link, move msg: Msg) fails { LinkError } {
+    match move msg {
+        .Send { n, reply } => {
+            if n % 4 == 0 {
+                reply.decline()
+                fail LinkError.Broken
+            }
+            link.sent += 1
+            reply.send(link.sent)
+        },
+    }
+}
+
+fn handle(mut link: Link, move msg: Msg, me: pulse.Me<Msg, Link>) {
+    // Messages that were queued before the stop still come.
+    if link.failures == LIMIT { return pulse.Message.decline(move msg) }
+    if (try send(mut link, move msg)) is .Err(_) {
+        link = Link { sent: 0, failures: link.failures + 1 }
+        if link.failures == LIMIT { me.stop() }
+    }
+}
+
+fn answers(link: pulse.Ref<Msg>) -> Vec<u64> {
+    let got: Vec<u64> = []
+    for n in 1..20 {
+        if (try link.ask<Msg, u64>({ move reply => Msg.Send { n, reply } })) is .Ok(sent) { got.push(sent) }
+    }
+    got
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } {
+        let got = pulse.pool_with<Msg, Link, Vec<u64>>(2, 8, handle, { move _link => () }) { p =>
+            let link = p.start(Link { sent: 0, failures: 0 })
+            let got = answers(link)
+            link.release()
+            got
+        }
+        std.sys.Stdio.eprintln("$got")
+    }
+}

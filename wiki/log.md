@@ -58,3 +58,7 @@ An actor hears when another one ends ([decision 10](decisions/0010-news-of-actor
 ## [2026-12-27] tests | `closes_soon` waits by time
 
 It counted tries, and failed once on a busy machine: a cancelled actor took up to 189 ms to close, in 0.2.0 too.
+
+## [2026-12-27] decision | no restart API
+
+A handler that catches a failure and replaces its state does all that [#8](https://github.com/rbobillot/pulse/issues/8) asked for ([decision 11](decisions/0011-no-restart-api.md)). It's an example and a section in the docs.

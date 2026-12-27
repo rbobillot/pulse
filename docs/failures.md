@@ -45,6 +45,28 @@ fn offer(r: pulse.Ref<Msg>) -> str {
 }
 ```
 
+## A fresh start
+
+An actor whose state may be broken can go on with a new one. Put the work in a function that `fails`, and replace the state when it does. The actor keeps its address and its queue:
+
+```blood
+fn handle(mut link: Link, move msg: Msg, me: pulse.Me<Msg, Link>) {
+    // Messages that were queued before the stop still come.
+    if link.failures == LIMIT { return pulse.Message.decline(move msg) }
+    if (try send(mut link, move msg)) is .Err(_) {
+        link = Link { sent: 0, failures: link.failures + 1 }
+        if link.failures == LIMIT { me.stop() }
+    }
+}
+```
+
+- `send` has to answer or decline before it fails. If it forgets the `Reply`, the program doesn't compile.
+- Count the failures in the state, and give up at some point. `me.stop()` is for a `pool_with` actor, and whoever [watches](patterns.md#know-when-an-actor-ends) it hears that it ended. This count never goes down: set it back to 0 after a success if only failures in a row matter.
+- Don't sleep before the fresh start. A handler that waits holds a worker, and other actors may need it.
+- A state that holds addresses or replies can't be overwritten. Swap it with `std.mem.swap`, then release the old one.
+
+This is from [`examples/restart.blood`](../examples/restart.blood). A crash, such as a division by zero, still ends the whole program.
+
 ## Cancelled tasks
 
 Blood cancels a task when, for example, another branch of a `race` wins. An actor started inside it then:
