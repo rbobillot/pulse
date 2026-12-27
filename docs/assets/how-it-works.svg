@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 210" role="img" aria-labelledby="t d">
+  <title id="t">How a message travels</title>
+  <desc id="d">Your code sends a message. It waits in a mailbox of fixed size. The actor takes one message at a time and is the only one that touches its state. When you ask, the answer comes straight back to you.</desc>
+  <rect width="760" height="210" rx="12" fill="#1b0d14"/>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g fill="#2a1822" stroke="#ff6b7d" stroke-width="1.5"><rect x="20" y="50" width="140" height="72" rx="10"/><rect x="285" y="50" width="190" height="72" rx="10"/><rect x="590" y="50" width="150" height="72" rx="10"/></g>
+    <g fill="#fff" font-size="17" font-weight="600"><text x="90" y="82">Your code</text><text x="665" y="82">Actor</text><text x="380" y="38">Mailbox</text></g>
+    <g fill="#b9a8b3" font-size="13"><text x="90" y="104">holds a Ref</text><text x="665" y="104">owns its state</text><text x="222" y="72">send, ask</text><text x="532" y="72">one at a time</text></g>
+    <g fill="none" stroke-linejoin="round" stroke-width="2">
+      <rect x="302" y="72" width="44" height="28" rx="4" stroke="#6b4a59" stroke-dasharray="4 4"/>
+      <g stroke="#fff" fill="#c4162f"><rect x="358" y="72" width="44" height="28" rx="4"/><rect x="414" y="72" width="44" height="28" rx="4"/></g>
+      <path d="M359 75l21 13 21-13M415 75l21 13 21-13" stroke="#fff"/>
+    </g>
+    <g fill="none" stroke="#e9dfe5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M168 86H276m-7-6 7 6-7 6"/><path d="M483 86H581m-7-6 7 6-7 6"/></g>
+    <path d="M665 130v22a10 10 0 0 1-10 10H100a10 10 0 0 1-10-10v-21m-6 8 6-8 6 8" fill="none" stroke="#ff8e9c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="380" y="186" fill="#ff8e9c" font-size="14">Reply: one answer for each question</text>
+  </g>
+</svg>

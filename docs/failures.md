@@ -1,0 +1,73 @@
+# When things fail
+
+## The three errors
+
+| `pulse.Error` | Meaning | Was the message handled? |
+|---|---|---|
+| `Stopped` | The actor had already stopped | No |
+| `Declined` | The actor said no, or it was cancelled before it got to the question | The handler may have seen it |
+| `Cancelled` | Your own task was cancelled | Unknown: the actor may still handle it |
+
+`send` fails with `Stopped` or `Cancelled`, `ask` with any of them:
+
+```blood
+fn ask_secret(r: pulse.Ref<Msg>) -> str {
+    match try r.ask<Msg, u64>({ move reply => Msg.Secret(reply) }) {
+        .Ok(n) => "the answer is $n",
+        .Err(.Declined) => "it said no",
+        .Err(.Stopped) => "it had stopped",
+        .Err(.Cancelled) => "we were cancelled",
+    }
+}
+```
+
+This is from [`examples/busy.blood`](../examples/busy.blood).
+
+## A busy actor
+
+`send` waits while the mailbox is full. `try_send` never waits: it hands the message back, so you can retry or decline it.
+
+```blood
+fn offer(r: pulse.Ref<Msg>) -> str {
+    match r.try_send(Msg.Work) {
+        .Ok(_) => "queued",
+        .Err(.Full { item }) => {
+            pulse.Message.decline(move item)
+            "busy, try later"
+        },
+        .Err(.Closed { item }) => {
+            pulse.Message.decline(move item)
+            "stopped"
+        },
+    }
+}
+```
+
+## Cancelled tasks
+
+Blood cancels a task when, for example, another branch of a `race` wins. An actor started inside it then:
+
+1. finishes the message it is handling;
+2. refuses new messages;
+3. declines the queued ones, so nobody waits for an answer that can't come.
+
+Only a question tells its sender. A plain message that was already queued is dropped, although its `send` succeeded. When you need to know that a message was handled, make it a question.
+
+An actor that is waiting for a message notices the cancellation when its `spawn` block ends, or earlier. A handler that never returns can't be cancelled.
+
+## Crashes
+
+A trap, such as a division by zero or an overflow, ends the whole program with exit code 101. The other actors don't get to finish. pulse can't restart an actor, because Blood can't contain a trap yet ([blood#3113](https://github.com/anomalyco/blood/issues/3113)).
+
+For failures you expect, make them part of the conversation: answer with a `Result`, or decline.
+
+## Deadlocks
+
+These wait forever:
+
+- an actor that asks itself;
+- two actors that ask each other;
+- an actor that sends to itself while its mailbox is full;
+- an `ask` whose `Reply` the handler keeps and never answers.
+
+`ask` has no timeout, so nothing ends the wait for you. Let messages flow in one direction, and answer with `Reply` instead of sending back.

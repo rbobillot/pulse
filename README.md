@@ -1,23 +1,26 @@
-# pulse
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="pulse: small actors for Blood" width="100%">
+</p>
 
-Small actors for Blood. An actor owns its state and handles one message at a time, so you never lock anything yourself.
+<p align="center">
+  <b>Private state, a mailbox, one message at a time.</b><br>
+  An actor library for <a href="https://github.com/anomalyco/blood">Blood</a>, in one file.
+</p>
 
-> **Early:** the API will change.
+> [!NOTE]
+> pulse is young: the API will change. [Limits](#limits) says what it can't do.
+
+An actor owns its state, and other code can only send it messages. It handles them one by one, so you never lock anything yourself.
+
+<p align="center">
+  <img src="docs/assets/how-it-works.svg" alt="Your code sends messages to a mailbox. The actor takes them one at a time and owns its state. Each question gets one reply." width="760">
+</p>
+
+## A first actor
+
+An actor is a starting state and a function. This one counts:
 
 ```blood
-namespace app
-
-enum Msg { Add(u64), Total(pulse.Reply<u64>) }
-
-impl pulse.Message for Msg {
-    fn decline(move msg: Msg) {
-        match move msg {
-            .Add(_) => (),
-            .Total(reply) => reply.decline(),
-        }
-    }
-}
-
 /// The actor: its state, and one message at a time.
 fn count(mut total: u64, move msg: Msg) needs { std.sys.Stdio } {
     match move msg {
@@ -29,37 +32,72 @@ fn count(mut total: u64, move msg: Msg) needs { std.sys.Stdio } {
     }
 }
 
+/// What we say to it. Each `?` stops here if the actor is gone.
+fn talk(counter: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {
+    counter.send(Msg.Add(40))?
+    counter.send(Msg.Add(2))?
+    counter.ask({ move reply => Msg.Total(reply) })?
+}
+
 pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
     provide { std.tasks.PoolTasks } {
-        let total = pulse.spawn(0, 8, count) { counter =>
-            let _ = try counter.send(Msg.Add(40))
-            let _ = try counter.send(Msg.Add(2))
-            try counter.ask({ move reply => Msg.Total(reply) })
-        }
+        let total = pulse.spawn(0, 8, count) { counter => try talk(counter) }
         std.sys.Stdio.eprintln("total: ${total?}")
     }
 }
 ```
 
-It prints `got 40`, `got 2` and `total: 42`.
+```console
+$ blood run examples.counter.main
+got 40
+got 2
+total: 42
+```
 
-## What to know
+`0` is the starting state and `8` the size of the mailbox. The whole program, with its `Msg` type, is [`examples/counter.blood`](examples/counter.blood).
 
-- **An actor lives inside its `spawn` call.** When the block ends, the actor handles what's already queued, then stops. `r.stop()` does the same earlier.
-- **Mailboxes are bounded.** The second argument is the size. `send` waits while the mailbox is full, and `try_send` hands the message back instead.
-- **Handlers can use services**, such as the console or files. The function that calls `spawn` declares them in its `needs`. Your own services must be `shareable`.
-- **A handler can't drop a question by accident.** A `Reply` has to be answered, declined or kept for later, or the program doesn't compile.
-- **`decline`** is called on a message no actor will handle. Decline any reply it carries.
-- **If the surrounding task is cancelled**, messages still queued are declined, and `ask` can fail with `Error.Cancelled`.
+## Add it to a project
+
+pulse isn't published yet. Until then, point your `package.blood` at a clone:
+
+```text
+deps: [Dep {
+    name: "pulse"
+    source: .Git { url: "file:///path/to/pulse", branch: "main" }
+    caps: [.Scheduler]
+}]
+```
+
+Then run `blood pkg lock`. Actors run on tasks, so `caps` must allow `.Scheduler`: without it, the build fails inside `pulse.spawn`.
+
+## What you get
+
+| | |
+|---|---|
+| **No forgotten questions** | A handler that drops a `Reply` doesn't compile |
+| **No runaway queues** | Mailboxes have a fixed size, and a full one makes senders wait |
+| **No strays** | An actor ends with the block that started it, after finishing its queue |
+| **Real work in handlers** | They can print, read files and use other services |
+| **Failures with a reason** | `Stopped`, `Declined` or `Cancelled`, and [what each one means](docs/failures.md) |
+
+## Docs
+
+| | |
+|---|---|
+| [Write an actor](docs/guide.md) | Messages, state, questions and stopping, step by step |
+| [Patterns](docs/patterns.md) | Pipelines, several tasks on one actor, thousands of small states |
+| [When things fail](docs/failures.md) | Busy and stopped actors, cancellation, crashes and deadlocks |
+| [Reference](docs/reference.md) | Every type and function |
+
+Each Blood example in them comes from [`examples/`](examples), which the tests run.
 
 ## Limits
 
-- **A crash ends the whole program.** A trap, such as an overflow or a division by zero, isn't contained to one actor, so there's no supervision.
-- **Waiting in a circle never ends.** That includes an actor asking itself, or sending to itself while its mailbox is full.
-- **Your own `fork` can't use a `Ref` directly.** Send it `r.share()` through a channel, as `check_forks` does in `lib_tests.blood`. Handlers of other actors can use a `Ref` as is.
-- **`ask` has no timeout yet.**
-- **A waiting actor occupies a thread** under `PoolTasks`. Tests cover 64 at once, not thousands. For many small states, keep a table of them in a few actors.
+- **A crash ends the whole program.** A trap, such as a division by zero, isn't contained to one actor, so there is no supervision.
+- **A waiting actor holds a thread.** Tests run 64 at once. For more, [keep many states in one actor](docs/patterns.md#many-small-states).
+- **Your own `fork` can't use a `Ref` directly.** [Pass it through a channel](docs/patterns.md#several-tasks-one-actor).
+- **`ask` has no timeout.**
 
-## Tests
+## Work on it
 
-`blood test` runs the main checks on deterministic fibers and on real threads, and the cancellation checks on threads.
+`scripts/gate` runs every check. Agents start at [AGENTS.md](AGENTS.md), and [the wiki](wiki/index.md) says why things are the way they are.
