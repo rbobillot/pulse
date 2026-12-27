@@ -22,6 +22,9 @@ priv enum Way<M> { Sink { mailbox: std.sync.Sink<M>, end: std.sync.Shared<std.sy
 /// it has to answer, decline, or pass it on in another message.
 pub linear struct Reply<T> { priv slot: std.sync.Shared<Slot<T>> }
 
+/// The right to answer one question with an address, once. See [[Ref.ask_ref]].
+pub linear struct RefReply<M> { priv slot: std.sync.Shared<Slot<Ref<M>>> }
+
 /// Where one answer arrives, shared by the asker and its [[Reply]]. `answer` has its final value once
 /// `state` is `ANSWERED`; `.None` then means declined.
 ///
@@ -112,7 +115,7 @@ pub fn Ref.ask<M: ?Discard + std.Portable + std.Storable + Message, T: std.Porta
     question: (move Reply<T>) -> M,
 ) -> T fails { Error } {
     let slot = new_slot<T>()
-    defer drop_slot(move slot)
+    defer drop_slot(move slot) { move _old => () }
     r.send(question(move Reply<T> { slot: slot.share() }))?
     wait_answer(slot, .None)?
 }
@@ -129,9 +132,22 @@ pub fn Ref.ask_timeout<M: ?Discard + std.Portable + std.Storable + Message, T: s
     question: (move Reply<T>) -> M,
 ) -> T fails { Error } {
     let slot = new_slot<T>()
-    defer drop_slot(move slot)
+    defer drop_slot(move slot) { move _old => () }
     let left = send_within(r, slot, std.num.max(timeout.ns, 0).to_u64(), question(move Reply<T> { slot: slot.share() }))?
     wait_answer(slot, .Some(left))?
+}
+
+/// Like [[Ref.ask]], for an answer that is an address. It's yours: release it.
+///
+/// If you stop waiting, because your task is cancelled, an address that still arrives is released.
+pub fn Ref.ask_ref<M: ?Discard + std.Portable + std.Storable + Message, N: ?Discard + std.Portable + std.Storable + Message>(
+    r: Ref<M>,
+    question: (move RefReply<N>) -> M,
+) -> Ref<N> fails { Error } {
+    let slot = new_slot<Ref<N>>()
+    defer drop_slot(move slot) { move unused => unused.release() }
+    r.send(question(move RefReply<N> { slot: slot.share() }))?
+    wait_answer(slot, .None)?
 }
 
 /// Queues `msg` within `budget` nanoseconds and returns how many are left. Between attempts it naps on
@@ -173,16 +189,28 @@ priv fn send_within<M: ?Discard + std.Portable + std.Storable + Message, T: std.
 /// Answers the question.
 pub fn Reply.send<T: std.Portable + std.Storable>(move reply: Reply<T>, move answer: T) {
     let Reply { slot } = move reply
-    fill_slot(move slot, .Some(move answer))
+    fill_slot(move slot, .Some(move answer)) { move _old => () }
 }
 
 /// Refuses to answer: the asker gets `Error.Declined`.
 pub fn Reply.decline<T: std.Portable + std.Storable>(move reply: Reply<T>) {
     let Reply { slot } = move reply
-    fill_slot(move slot, .None)
+    fill_slot(move slot, .None) { move _old => () }
 }
 
-priv fn new_slot<T: std.Portable>() -> std.sync.Shared<Slot<T>> {
+/// Answers with an address, which now belongs to the asker. To keep one yourself, send a [[Ref.share]].
+pub fn RefReply.send<M: ?Discard + std.Portable + std.Storable + Message>(move reply: RefReply<M>, move answer: Ref<M>) {
+    let RefReply { slot } = move reply
+    fill_slot(move slot, .Some(move answer)) { move unused => unused.release() }
+}
+
+/// Refuses to answer: the asker gets `Error.Declined`.
+pub fn RefReply.decline<M: ?Discard + std.Portable + std.Storable + Message>(move reply: RefReply<M>) {
+    let RefReply { slot } = move reply
+    fill_slot(move slot, .None) { move unused => unused.release() }
+}
+
+priv fn new_slot<T: ?Discard + std.Portable>() -> std.sync.Shared<Slot<T>> {
     std.sync.Shared.new(Slot<T> {
         answer: std.sync.Mutex.new<Option<T>>(.None),
         state: std.sync.Atomic.new<u32>(PENDING),
@@ -190,24 +218,36 @@ priv fn new_slot<T: std.Portable>() -> std.sync.Shared<Slot<T>> {
     })
 }
 
-/// Lets go of one side's share. The last one out frees the slot, with any answer nobody took.
-priv fn drop_slot<T: std.Portable>(move slot: std.sync.Shared<Slot<T>>) {
+/// Lets go of one side's share. The last one out closes the slot, and frees an answer nobody took.
+priv fn drop_slot<T: ?Discard + std.Portable>(move slot: std.sync.Shared<Slot<T>>, free: (move T) -> () from { free }) {
     std.sync.Shared.release_with<Slot<T>>(move slot) { move s =>
         let Slot { answer, state, wake } = move s
-        let _ = std.sync.Mutex.into_inner(move answer)
+        match std.sync.Mutex.into_inner(move answer) { .Some(unused) => free(move unused), .None => () }
         let _ = std.sync.Atomic.into_inner(move state)
         std.sync.WaitFlag.close(move wake)
     }
 }
 
-/// Puts the final answer in, then wakes the asker if it sleeps.
-priv fn fill_slot<T: std.Portable + std.Storable>(move slot: std.sync.Shared<Slot<T>>, move answer: Option<T>) {
+/// Puts the final answer in, and lets go of the slot.
+priv fn fill_slot<T: ?Discard + std.Portable + std.Storable>(
+    move slot: std.sync.Shared<Slot<T>>,
+    move answer: Option<T>,
+    free: (move T) -> () from { free },
+) {
+    match put_answer(slot, move answer) { .Some(old) => free(move old), .None => () }
+    drop_slot(move slot, free)
+}
+
+/// Wakes the asker if it sleeps. Returns what was there before: nothing, but Blood can't know that.
+///
+/// On its own because Blood 0.0.25 refuses to call `free` after `slot.with` in one function.
+priv fn put_answer<T: ?Discard + std.Portable + std.Storable>(slot: std.sync.Shared<Slot<T>>, move answer: Option<T>) -> Option<T> {
     let final = move answer
     slot.with { s =>
         s.answer.with { mut a => std.mem.swap(mut a, mut final) }
         if s.state.swap(ANSWERED, std.sync.Ordering.AcqRel) == ASLEEP { s.wake.notify_all() }
     }
-    drop_slot(move slot)
+    final
 }
 
 /// How many times to look for something before sleeping. In deterministic tests tasks take turns, so
@@ -216,7 +256,7 @@ priv fn patience(times: u64) -> u64 { if std.perf.steps() > 0 { 1 } else { times
 
 /// Whether the slot was filled, rather than the wait ended by cancellation or after `timeout`
 /// nanoseconds.
-priv fn wait_slot<T: std.Portable>(slot: std.sync.Shared<Slot<T>>, timeout: Option<u64>) -> bool {
+priv fn wait_slot<T: ?Discard + std.Portable>(slot: std.sync.Shared<Slot<T>>, timeout: Option<u64>) -> bool {
     slot.with { s =>
         for _ in 0..patience(CHECKS) { if s.state.load(std.sync.Ordering.Acquire) == ANSWERED { return true } }
         let (_, asleep) = s.state.compare_exchange(PENDING, ASLEEP, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
@@ -227,7 +267,7 @@ priv fn wait_slot<T: std.Portable>(slot: std.sync.Shared<Slot<T>>, timeout: Opti
 
 /// Takes the answer, waiting at most `timeout` nanoseconds for it. Without a limit, only cancellation
 /// can end the wait early.
-priv fn wait_answer<T: std.Portable + std.Storable>(slot: std.sync.Shared<Slot<T>>, timeout: Option<u64>) -> T fails { Error } {
+priv fn wait_answer<T: ?Discard + std.Portable + std.Storable>(slot: std.sync.Shared<Slot<T>>, timeout: Option<u64>) -> T fails { Error } {
     if !wait_slot(slot, timeout) { fail if timeout is .None { Error.Cancelled } else { cancelled_or(Error.TimedOut) } }
     let answer: Option<T> = .None
     slot.with { s => s.answer.with { mut a => std.mem.swap(mut a, mut answer) } }
