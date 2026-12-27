@@ -207,6 +207,14 @@ Let messages between pools go one way, from the inner pool to the outer one. The
 `ask_ref` is an `ask` whose answer is an address. So one actor can keep the names, and you talk to the others directly. Here a directory opens a room the first time somebody asks for it, and forgets it once it closed:
 
 ```blood
+struct Open { name: str, at: pulse.Ref<RoomMsg> }
+
+fn place(open: Vec<Open>, name: str) -> u64 {
+    let at = 0
+    while at < open.len() && open[at].name != name { at += 1 }
+    at
+}
+
 fn directory(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Find, me: pulse.Me<Find, Vec<Open>>) {
     match move msg {
         .Room { name, reply } => {
@@ -226,21 +234,35 @@ fn directory(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg
 }
 ```
 
-What you get is yours to release:
+What you get is yours to release. For a moment after a room closed, the directory still gives out its old address, and sending there fails with `Stopped`. So ask again:
 
 ```blood
-/// Posts in the room called `name`, and returns how many posts it has.
-fn post(desk: pulse.Ref<Find>, name: str, move text: str) -> u64 fails { pulse.Error } {
-    let r = desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
-    defer r.release()
-    r.send(RoomMsg.Post(text))?
-    r.ask({ move reply => RoomMsg.Count(reply) })?
+/// The address of the room called `name`. Release it.
+fn find(desk: pulse.Ref<Find>, name: str) -> pulse.Ref<RoomMsg> fails { pulse.Error } {
+    desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
+}
+```
+
+```blood
+/// For a moment after a room closed, the directory still gives out its old address. Then ask again.
+fn post_in(desk: pulse.Ref<Find>, name: str, text: str) -> u64 fails { pulse.Error } {
+    loop {
+        // If the directory itself stopped, this fails, and the loop ends.
+        let r = find(desk, name)?
+        defer r.release()
+        match try post(r, text.clone()) {
+            .Ok(posts) => return posts,
+            .Err(.Stopped) => (),
+            .Err(e) => fail e,
+        }
+    }
 }
 ```
 
 - `reply` is a `pulse.RefReply<RoomMsg>`. Like every reply, it must be used exactly once, with `send` or `decline`.
 - `send` gives the address away. To keep it too, send a `share()`.
-- For a moment after a room closed, the directory still gives out its old address. Sending there fails with `Stopped`: ask again.
+- A directory that only knows existing rooms can `decline` for the others. The one who asked gets `Declined`.
+- A directory that stopped says `Stopped` as well. That's why `find` is outside the `match`: otherwise the loop would never end.
 - If your task is cancelled while you wait, the address is released for you.
 - The messages of the actors you look up [can't hold addresses themselves](failures.md#unsupported-budget-when-you-build).
 

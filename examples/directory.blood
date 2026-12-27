@@ -60,32 +60,38 @@ fn directory(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg
 
 fn forget(move open: Vec<Open>) { for r in move open { r.at.release() } }
 
-/// Posts in the room called `name`, and returns how many posts it has.
-fn post(desk: pulse.Ref<Find>, name: str, move text: str) -> u64 fails { pulse.Error } {
-    let r = desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
-    defer r.release()
+/// The address of the room called `name`. Release it.
+fn find(desk: pulse.Ref<Find>, name: str) -> pulse.Ref<RoomMsg> fails { pulse.Error } {
+    desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
+}
+
+/// Posts in a room, and returns how many posts it has.
+fn post(r: pulse.Ref<RoomMsg>, move text: str) -> u64 fails { pulse.Error } {
     r.send(RoomMsg.Post(text))?
     r.ask({ move reply => RoomMsg.Count(reply) })?
 }
 
-fn close(desk: pulse.Ref<Find>, name: str) fails { pulse.Error } {
-    let r = desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
-    r.stop()
-    r.release()
-}
-
-fn chat(desk: pulse.Ref<Find>) -> (u64, u64) fails { pulse.Error } {
-    let _ = post(desk, "blood", "hello")?
-    let before = post(desk, "blood", "hello again")?
-    close(desk, "blood")?
-    // Until the directory hears that the room closed, it gives out the old address. So ask again.
+/// For a moment after a room closed, the directory still gives out its old address. Then ask again.
+fn post_in(desk: pulse.Ref<Find>, name: str, text: str) -> u64 fails { pulse.Error } {
     loop {
-        match try post(desk, "blood", "anybody here?") {
-            .Ok(after) => return (before, after),
+        // If the directory itself stopped, this fails, and the loop ends.
+        let r = find(desk, name)?
+        defer r.release()
+        match try post(r, text.clone()) {
+            .Ok(posts) => return posts,
             .Err(.Stopped) => (),
             .Err(e) => fail e,
         }
     }
+}
+
+fn chat(desk: pulse.Ref<Find>) -> (u64, u64) fails { pulse.Error } {
+    let _ = post_in(desk, "blood", "hello")?
+    let before = post_in(desk, "blood", "hello again")?
+    let r = find(desk, "blood")?
+    r.stop()
+    r.release()
+    (before, post_in(desk, "blood", "anybody here?")?)
 }
 
 pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
@@ -100,5 +106,21 @@ pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
         }
         let (before, after) = posts?
         std.sys.Stdio.eprintln("$before posts, then the room closed, and the next one has $after")
+    }
+}
+
+test "a directory that stopped says so, and nobody asks again forever" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let answer = pulse.pool(1, 8, room) { rooms =>
+            pulse.pool_with(1, 8, { mut open, move msg, me => directory(rooms, mut open, move msg, me) }, forget) { desks =>
+                let desk = desks.start([])
+                desk.stop()
+                let answer = try post_in(desk, "blood", "hello")
+                desk.release()
+                answer
+            }
+        }
+        assert answer == Result<u64, pulse.Error>.Err(pulse.Error.Stopped)
     }
 }
