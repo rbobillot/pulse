@@ -71,7 +71,7 @@ rejected linear_not_consumed: a `linear` value must be consumed exactly once
 
 ```sh
 blood new myapp && cd myapp   # or go to a project you have
-blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.1.0 --caps=Scheduler
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.2.0 --caps=Scheduler
 ```
 
 <!-- x-release-please-end -->
