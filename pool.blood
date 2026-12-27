@@ -26,7 +26,11 @@ pub fn Me.address<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
 }
 
 /// Stops this actor, as [[Ref.stop]] does.
-pub fn Me.stop<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(me: Me<M, S>) { let _ = shut(me.turn.inbox) }
+pub fn Me.stop<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(me: Me<M, S>) {
+    let mine = me.address()
+    mine.stop()
+    mine.release()
+}
 
 /// The messages of one actor. `queued` is true from the moment it joins the line until a turn leaves
 /// its inbox empty. `addresses` counts its [[Ref]]s: without any, nobody can send to it.
@@ -162,13 +166,10 @@ priv fn enter<M: ?Discard + std.Portable + std.Storable + Message>(
             Entry.Full
         } else {
             match move std.mem.replace(mut offer, .None) { .Some(m) => i.items.push(move m), .None => () }
-            let joins = !i.queued
-            i.queued = true
-            if joins { d.line.with { l => let _ = l.busy.fetch_add(1, std.sync.Ordering.SeqCst); () } }
-            if joins { Entry.Joins } else { Entry.In }
+            if wake_actor(d.line, mut i) { Entry.Joins } else { Entry.In }
         }
     }
-    if entry is .Joins { d.line.with { l => join_line(l, Turn<M> { inbox: d.inbox.share(), seat: d.seat }) } }
+    if entry is .Joins { enter_line(d) }
     entry
 }
 
@@ -225,35 +226,33 @@ priv fn drop_flag(move flag: Option<std.sync.Shared<std.sync.WaitFlag>>) {
     match move flag { .Some(f) => std.sync.Shared.release(move f), .None => () }
 }
 
+/// Marks an idle actor as having work. Then the caller has to put it in the line. Both change under the
+/// inbox's lock, or the pool could end in between.
+priv fn wake_actor<M: ?Discard + std.Portable + Message>(line: std.sync.Shared<Line<M>>, mut i: Inbox<M>) -> bool {
+    if i.queued { return false }
+    i.queued = true
+    line.with { l => let _ = l.busy.fetch_add(1, std.sync.Ordering.SeqCst); () }
+    true
+}
+
 /// Closes an inbox to new messages and wakes whoever waits for room. If the actor is idle it joins the
 /// line once more, for the turn that frees it.
 priv fn door_close<M: ?Discard + std.Portable + std.Storable + Message>(d: Door<M>) {
-    if shut(d.inbox) { rejoin(d) }
-}
-
-/// Puts an idle actor in the line for its last turn, once its inbox says `queued`.
-priv fn rejoin<M: ?Discard + std.Portable + std.Storable + Message>(d: Door<M>) {
-    d.line.with { l =>
-        let _ = l.busy.fetch_add(1, std.sync.Ordering.SeqCst)
-        join_line(l, Turn<M> { inbox: d.inbox.share(), seat: d.seat })
-    }
-}
-
-/// Returns whether the caller has to put the actor in the line.
-priv fn shut<M: ?Discard + std.Portable + std.Storable + Message>(inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>) -> bool {
     let waiting: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
-    let joins = inbox.with_mutex { mut i =>
+    let joins = d.inbox.with_mutex { mut i =>
         if !i.open { false }
         else {
             i.open = false
             std.mem.swap(mut i.waiting, mut waiting)
-            let joins = !i.queued
-            i.queued = true
-            joins
+            wake_actor(d.line, mut i)
         }
     }
     wake_all(move waiting)
-    joins
+    if joins { enter_line(d) }
+}
+
+priv fn enter_line<M: ?Discard + std.Portable + std.Storable + Message>(d: Door<M>) {
+    d.line.with { l => join_line(l, Turn<M> { inbox: d.inbox.share(), seat: d.seat }) }
 }
 
 priv fn wake_all(move waiting: Vec<std.sync.Shared<std.sync.WaitFlag>>) {
@@ -273,11 +272,9 @@ priv fn door_release<M: ?Discard + std.Portable + std.Storable + Message>(move d
     // that turn decides: its handler may give out a new address.
     let joins = d.inbox.with_mutex { mut i =>
         i.addresses -= 1
-        let joins = i.addresses == 0 && i.open && !i.queued
-        if joins { i.queued = true }
-        joins
+        i.addresses == 0 && i.open && wake_actor(d.line, mut i)
     }
-    if joins { rejoin(d) }
+    if joins { enter_line(d) }
     let Door { inbox, seat: _, line } = move d
     drop_inbox(move inbox)
     drop_line(move line)
@@ -316,16 +313,13 @@ priv fn drop_seats<M: ?Discard + std.Portable + Message, S: ?Discard + std.Porta
     }
 }
 
-/// Finishes the states that are left, once the workers have gone.
+/// Finishes the state of every actor that isn't in the middle of a turn. The seats stay, as other workers
+/// may still put a state back.
 priv fn empty_seats<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, finish: (move S) -> () from { finish }) {
     for k in 0..SHELVES {
-        let seats: Vec<Seat<M, S>> = []
-        s.shelves[k].with { mut on => std.mem.swap(mut on.seats, mut seats) }
-        for seat in move seats {
-            let Seat { state, inbox } = move seat
-            match move state { .Some(s) => finish(move s), .None => () }
-            match move inbox { .Some(i) => drop_inbox(move i), .None => () }
-        }
+        let states: Vec<Option<S>> = []
+        s.shelves[k].with { mut on => for at in 0..on.seats.len() { states.push(std.mem.replace(mut on.seats[at].state, .None)) } }
+        for state in move states { match move state { .Some(left) => finish(move left), .None => () } }
     }
 }
 
@@ -407,7 +401,8 @@ priv fn next_turn<M: ?Discard + std.Portable + std.Storable + Message>(l: Line<M
 }
 
 /// One worker. It ends when the pool is done, or when its task is cancelled: then it closes every inbox
-/// at once, as the pool's block may still run for long and somebody may wait for an answer.
+/// and finishes every idle state at once, as the pool's block may still run for long and somebody may wait
+/// for an answer. An actor in the middle of its turn is left to its own worker.
 priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(
     p: Pool<M, S>,
     l: Line<M>,
@@ -457,7 +452,11 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
         }
     }
     for m in move batch { Message.decline(move m) }
-    if std.tasks.scope_cancelled() { close_all(s, true) }
+    // Only `end_pool` closes `bell`, so this worker was cancelled. `scope_cancelled` doesn't always say so.
+    if !l.bell.is_closed() {
+        close_all(s, true)
+        empty_seats(s, finish)
+    }
     own
 }
 
@@ -521,7 +520,11 @@ priv fn handle_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disc
             while (try batch.pop()) is .Ok(m) { if std.tasks.scope_cancelled() { Message.decline(move m) } else { handle(mut own, move m, me) } }
             .Some(move own)
         },
-        .None => .None,
+        // Finished already, by a worker that was cancelled.
+        .None => {
+            while (try batch.pop()) is .Ok(m) { Message.decline(move m) }
+            .None
+        },
     }
 }
 
@@ -533,7 +536,7 @@ priv fn vacate<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard 
         on.free.push(at)
     }
     let Seat { state, inbox } = move gone
-    match move state { .Some(s) => finish(move s), .None => () }
+    match move state { .Some(left) => finish(move left), .None => () }
     match move inbox { .Some(i) => drop_inbox(move i), .None => () }
 }
 
