@@ -78,6 +78,8 @@ priv fn check_news() needs { std.tasks.Tasks } {
         }
     }
     assert before == []
+    // Two workers can each deliver one, so either may come first.
+    after.sort()
     assert after == [1u64, 2]
 }
 
@@ -106,11 +108,17 @@ priv fn check_watch_spawned() needs { std.tasks.Tasks } {
             let _ = heard(r)
         }
         while heard(r).len() == 0 {}
+        // This one stops before its block ends, and that's when it's news.
+        spawn(0, 4, count) { c =>
+            put(r, SpyMsg.On { other: c.share(), note: 8 })
+            c.stop()
+            while heard(r).len() == 1 {}
+        }
         let news = heard(r)
         r.release()
         news
     }
-    assert news == [7u64]
+    assert news == [7u64, 8]
 }
 
 /// The mailbox holds one message, and forty actors end at once: all the news gets in.
@@ -198,7 +206,7 @@ priv fn check_watcher_ends() needs { std.tasks.Tasks } {
 }
 priv fn mine_watches(r: Ref<SpyMsg>) -> u64 {
     let _ = heard(r)
-    match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.watches.len() }, .Sink { mailbox: _, end: _ } => 0 }
+    match r.to { .Door(d) => d.inbox.with_mutex { mut i => if i.aside is .Some(a) { a.with_mutex { mut x => x.watches.len() } } else { 0 } }, .Sink { mailbox: _, end: _ } => 0 }
 }
 
 test "fibers: an actor hears when another one ends" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_news() } }
@@ -214,3 +222,75 @@ test "threads: a spawned actor can be watched" { provide { std.tasks.PoolTasks }
 test "threads: news always finds room" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_flood_of_news(40) } } }
 test "threads: news is only for the one who watched" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_seat_reused() } } }
 test "threads: a watcher that ends declines what it waited to say" { provide { std.tasks.PoolTasks } { for _ in 0..100 { check_watcher_ends() } } }
+
+/// The pool of the one watched is cancelled. The watcher, in another pool, hears of it. And nothing keeps
+/// someone waiting when the watcher's own pool is cancelled.
+priv fn check_news_of_cancelled(theirs: bool) needs { std.tasks.Tasks } {
+    let hand = std.sync.Channel.new<Ref<CounterMsg>>(1)
+    let go = std.sync.Latch.new(1)
+    let done = std.sync.Latch.new(1)
+    let answer = scope {
+        let watched = fork {
+            scope {
+                let here = std.tasks.scope_token()
+                pool(1, 4, count) { counters =>
+                    match hand.try_send(counters.start(0)) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+                    go.wait()
+                    if theirs { here.cancel() }
+                    let _ = done.wait_timeout(std.time.millis(5_000))
+                }
+            }
+        }
+        let answer = match try hand.recv() {
+            .Ok(c) => {
+                let answer = asked_while_cancelled(c, theirs, go)
+                c.release()
+                answer
+            },
+            .Err(_) => Result<u64, Error>.Ok(99),
+        }
+        done.count_down()
+        watched.join_ok()
+        answer
+    }
+    hand.close_drain { move r => r.release() }
+    let expected = if theirs { Result<u64, Error>.Ok(0) } else { Result<u64, Error>.Err(Error.Declined) }
+    assert answer == expected
+}
+
+/// Asks a spy to say when `c` ends, then lets the test cancel one of the two pools.
+priv fn asked_while_cancelled(c: Ref<CounterMsg>, theirs: bool, go: std.sync.Latch) -> Result<u64, Error> needs { std.tasks.Tasks } {
+    let hand = std.sync.Channel.new<Ref<SpyMsg>>(1)
+    let told = std.sync.Latch.new(1)
+    let answer = scope {
+        let asker = fork {
+            match try hand.recv() {
+                .Ok(r) => {
+                    let answer = until(r, c)
+                    told.count_down()
+                    r.release()
+                    answer
+                },
+                .Err(_) => Result<u64, Error>.Ok(98),
+            }
+        }
+        scope {
+            let here = std.tasks.scope_token()
+            spies(1, 4) { p =>
+                let r = p.start([])
+                let mine = r.share()
+                match hand.try_send(move r) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+                while mine_watches(mine) == 0 {}
+                go.count_down()
+                if !theirs { here.cancel() }
+                assert told.wait_timeout(std.time.millis(5_000))
+                mine.release()
+            }
+        }
+        asker.join_ok()
+    }
+    hand.close_drain { move r => r.release() }
+    answer
+}
+test "threads: the end of a cancelled actor is news too" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_news_of_cancelled(true) } } }
+test "threads: a cancelled watcher declines what it waited to say" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_news_of_cancelled(false) } } }

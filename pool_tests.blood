@@ -298,7 +298,7 @@ test "threads: cancelled senders leave nothing in a full inbox" {
                 }
                 if sent is .Ok(_) { accepted += 1 }
             }
-            let left = match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.waiting.len() }, .Sink { mailbox: _, end: _ } => 0 }
+            let left = match r.to { .Door(d) => d.inbox.with_mutex { mut i => if i.aside is .Some(a) { a.with_mutex { mut x => x.waiting.len() } } else { 0 } }, .Sink { mailbox: _, end: _ } => 0 }
             gate.close()
             r.release()
             (accepted, left)
@@ -342,23 +342,6 @@ priv fn check_cancelled_for_outsiders() needs { std.tasks.Tasks } {
 test "fibers: a cancelled pool answers those outside it" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_cancelled_for_outsiders() } }
 test "threads: a cancelled pool answers those outside it" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_cancelled_for_outsiders() } } }
 
-/// Tries once a millisecond, and lets the other tasks run in between.
-priv fn refuses_within(r: Ref<CounterMsg>, ms: u64) -> bool {
-    let nap = std.sync.WaitFlag.new()
-    for _ in 0..ms {
-        match r.try_send(CounterMsg.Add(1)) {
-            .Err(.Closed { item }) => {
-                Message.decline(move item)
-                return true
-            },
-            .Err(.Full { item }) => Message.decline(move item),
-            .Ok(_) => (),
-        }
-        let _ = nap.wait_timeout(1_000_000)
-    }
-    false
-}
-
 /// `scope_cancelled` doesn't see a cancellation under fibers, so the workers must notice it some other way.
 priv fn check_refuses_once_cancelled() needs { std.tasks.Tasks } {
     let refused = scope {
@@ -369,7 +352,7 @@ priv fn check_refuses_once_cancelled() needs { std.tasks.Tasks } {
         }) { p =>
             let r = p.start(0)
             let _ = add_ones(r, 1)
-            let refused = refuses_within(r, 1_000)
+            let refused = closes_soon(r)
             r.release()
             refused
         }

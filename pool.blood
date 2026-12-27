@@ -6,7 +6,7 @@
 namespace pulse
 
 /// Starts actors that share a few workers. [[pool]] hands it to its block.
-pub struct Pool<M, S> { priv line: std.sync.Shared<Line<M>>, priv seats: std.sync.Shared<Seats<M, S>>, priv capacity: u64 }
+pub struct Pool<M, S> { priv line: std.sync.Shared<Line<M>>, priv seats: std.sync.Shared<Seats<M, S>> }
 
 /// What a handler of a [[pool_with]] gets besides the state and the message: its own actor, and the pool.
 /// It's lent for the time of one message.
@@ -34,15 +34,15 @@ pub fn Me.stop<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard 
 
 /// The messages of one actor. `queued` is true from the moment it joins the line until a turn leaves
 /// its inbox empty. `addresses` counts its [[Ref]]s: without any, nobody can send to it.
+///
+/// Every actor has one, and a small one is faster: what few actors need is in [[Aside]].
 priv struct Inbox<M> {
     items: Vec<M>,
-    waiting: Vec<std.sync.Shared<std.sync.WaitFlag>>,
-    capacity: u64,
     addresses: u64,
+    aside: Option<std.sync.Shared<std.sync.Mutex<Aside<M>>>>,
     open: bool,
     queued: bool,
-    watches: Vec<Watch<M>>,
-    end: End,
+    ended: bool,
 }
 
 /// How a [[Ref]] reaches an actor of a pool.
@@ -52,7 +52,14 @@ priv struct Door<M> { inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>, seat: u6
 priv struct Turn<M> { inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>, seat: u64 }
 
 /// The actors that have something to do, and what the workers of a pool share.
-priv struct Line<M> { turns: std.sync.Channel<Turn<M>>, spill: std.sync.Mutex<Spill<M>>, spilled: std.sync.Atomic<u64>, hub: std.sync.Shared<Hub> }
+priv struct Line<M> {
+    turns: std.sync.Channel<Turn<M>>,
+    spill: std.sync.Mutex<Spill<M>>,
+    spilled: std.sync.Atomic<u64>,
+    hub: std.sync.Shared<Hub>,
+    /// How many messages each inbox can hold.
+    capacity: u64,
+}
 
 /// Turns that found `turns` full, oldest first: `front` is reversed, `back` isn't. Joining the line must
 /// never wait, or workers could all wait for each other.
@@ -72,12 +79,13 @@ priv const SHELVES: u64 = 64
 /// How many times a worker looks for work before it sleeps.
 priv const LOOKS: u64 = 3000
 
-priv fn new_line<M: ?Discard + std.Portable + Message>() -> std.sync.Shared<Line<M>> {
+priv fn new_line<M: ?Discard + std.Portable + Message>(capacity: u64) -> std.sync.Shared<Line<M>> {
     std.sync.Shared.new(Line<M> {
         turns: std.sync.Channel.new<Turn<M>>(LINE),
         spill: std.sync.Mutex.new(Spill<M> { front: [], back: [] }),
         spilled: std.sync.Atomic.new<u64>(0),
         hub: new_hub(),
+        capacity,
     })
 }
 
@@ -108,16 +116,14 @@ priv fn drop_turn<M: ?Discard + std.Portable + Message>(move t: Turn<M>) {
 
 priv fn drop_inbox<M: ?Discard + std.Portable + Message>(move inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>) {
     std.sync.Shared.release_mutex_with(move inbox) { move i =>
-        let Inbox { items, waiting, capacity: _, addresses: _, open: _, queued: _, watches, end } = move i
+        let Inbox { items, addresses: _, aside, open: _, queued: _, ended: _ } = move i
         for m in move items { Message.decline(move m) }
-        for w in move waiting { std.sync.Shared.release(move w) }
-        drop_watches(move watches)
-        for n in move end.notices { drop_notice(move n) }
+        match move aside { .Some(a) => drop_aside(move a), .None => () }
     }
 }
 
-priv fn new_inbox<M: ?Discard + std.Portable + Message>(capacity: u64) -> std.sync.Shared<std.sync.Mutex<Inbox<M>>> {
-    std.sync.Shared.new_mutex(Inbox<M> { items: [], waiting: [], capacity, addresses: 1, open: true, queued: false, watches: [], end: End { ended: false, notices: [] } })
+priv fn new_inbox<M: ?Discard + std.Portable + Message>() -> std.sync.Shared<std.sync.Mutex<Inbox<M>>> {
+    std.sync.Shared.new_mutex(Inbox<M> { items: [], addresses: 1, aside: .None, open: true, queued: false, ended: false })
 }
 
 /// What became of a message offered to an inbox. The last two hand it back.
@@ -131,10 +137,11 @@ priv fn enter<M: ?Discard + std.Portable + std.Storable + Message>(
     mut offer: Option<M>,
     mut flag: Option<std.sync.Shared<std.sync.WaitFlag>>,
 ) -> Entry {
+    let capacity = d.line.with { l => l.capacity }
     let entry = d.inbox.with_mutex { mut i =>
         if !i.open { Entry.Closed }
-        else if i.items.len() >= i.capacity {
-            match move std.mem.replace(mut flag, .None) { .Some(f) => i.waiting.push(move f), .None => () }
+        else if i.items.len() >= capacity {
+            add_waiting(mut i, mut flag)
             Entry.Full
         } else {
             match move std.mem.replace(mut offer, .None) { .Some(m) => i.items.push(move m), .None => () }
@@ -186,10 +193,16 @@ priv fn forget_cancelled<M: ?Discard + std.Portable + std.Storable + Message>(d:
     let gone: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
     d.inbox.with_mutex { mut i =>
         let kept: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
-        while (try i.waiting.pop()) is .Ok(f) { if f.strong_count() > 1 { kept.push(move f) } else { gone.push(move f) } }
+        let flags: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
+        take_waiting(mut i, mut flags)
+        while (try flags.pop()) is .Ok(f) { if f.strong_count() > 1 { kept.push(move f) } else { gone.push(move f) } }
         kept.reverse()
-        std.mem.swap(mut i.waiting, mut kept)
-        for f in move kept { gone.push(move f) }
+        for f in move flags { gone.push(move f) }
+        for f in move kept {
+            let one: Option<std.sync.Shared<std.sync.WaitFlag>> = .Some(move f)
+            add_waiting(mut i, mut one)
+            drop_flag(move one)
+        }
     }
     for f in move gone { std.sync.Shared.release(move f) }
 }
@@ -215,7 +228,7 @@ priv fn door_close<M: ?Discard + std.Portable + std.Storable + Message>(d: Door<
         if !i.open { false }
         else {
             i.open = false
-            std.mem.swap(mut i.waiting, mut waiting)
+            take_waiting(mut i, mut waiting)
             wake_actor(d.line, mut i)
         }
     }
@@ -254,7 +267,7 @@ priv fn door_release<M: ?Discard + std.Portable + std.Storable + Message>(move d
 
 priv fn drop_line<M: ?Discard + std.Portable + Message>(move line: std.sync.Shared<Line<M>>) {
     std.sync.Shared.release_with<Line<M>>(move line) { move l =>
-        let Line { turns, spill, spilled: _, hub } = move l
+        let Line { turns, spill, spilled: _, hub, capacity: _ } = move l
         for t in move std.sync.Channel.into_vec(move turns) { drop_turn(move t) }
         let Spill { front, back } = move std.sync.Mutex.into_inner(move spill)
         for t in move front { drop_turn(move t) }
@@ -304,9 +317,11 @@ priv fn end_actor<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
     match move inbox {
         .Some(i) => {
             let watches: Vec<Watch<M>> = []
-            let notices = i.with_mutex { mut own =>
-                std.mem.swap(mut own.watches, mut watches)
-                close_end(mut own.end)
+            let notices: Vec<Notice> = []
+            i.with_mutex { mut own =>
+                own.ended = true
+                take_watches(mut own, mut watches)
+                take_notices(mut own, mut notices)
             }
             drop_watches(move watches)
             tell_watchers(move notices)
@@ -319,7 +334,7 @@ priv fn end_actor<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
 /// Starts an actor. It ends when it's told to [[Ref.stop]], when its last address is released, or with
 /// the pool; in each case after handling what is already queued.
 pub fn Pool.start<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(p: Pool<M, S>, move state: S) -> Ref<M> {
-    let inbox = new_inbox<M>(p.capacity)
+    let inbox = new_inbox<M>()
     let new = Seat<M, S> { state: .Some(move state), inbox: .Some(inbox.share()) }
     let (seat, open) = p.seats.with { s =>
         let shelf = s.next.fetch_add(1, std.sync.Ordering.Relaxed) % SHELVES
@@ -364,19 +379,14 @@ priv fn close_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
         }
         for inbox in move inboxes {
             let items: Vec<M> = []
-            let watches: Vec<Watch<M>> = []
             let waiting: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
             inbox.with_mutex { mut i =>
                 i.open = false
-                std.mem.swap(mut i.waiting, mut waiting)
-                if decline {
-                    std.mem.swap(mut i.items, mut items)
-                    std.mem.swap(mut i.watches, mut watches)
-                }
+                take_waiting(mut i, mut waiting)
+                if decline { std.mem.swap(mut i.items, mut items) }
             }
             wake_all(move waiting)
             for m in move items { Message.decline(move m) }
-            drop_watches(move watches)
             drop_inbox(move inbox)
         }
     }
@@ -484,7 +494,7 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
         let waiting: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
         me.turn.inbox.with_mutex { mut i =>
             std.mem.swap(mut i.items, mut batch)
-            std.mem.swap(mut i.waiting, mut waiting)
+            take_waiting(mut i, mut waiting)
         }
         wake_all(move waiting)
         let taken = s.shelves[shelf].with { mut on => std.mem.replace(mut on.seats[at].state, .None) }
@@ -537,11 +547,11 @@ priv fn vacate<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard 
 }
 
 priv fn share_pool<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(p: Pool<M, S>) -> Pool<M, S> {
-    Pool<M, S> { line: p.line.share(), seats: p.seats.share(), capacity: p.capacity }
+    Pool<M, S> { line: p.line.share(), seats: p.seats.share() }
 }
 
 priv fn drop_pool<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(move p: Pool<M, S>) {
-    let Pool { line, seats, capacity: _ } = move p
+    let Pool { line, seats } = move p
     drop_seats<M, S>(move seats)
     drop_line(move line)
 }
@@ -610,7 +620,7 @@ pub fn pool<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable
     handle: (mut S, move M) -> () from { handle },
     body: Pool<M, S> -> R from { body },
 ) -> R needs { std.tasks.Tasks } requires workers > 0 && capacity > 0 {
-    let own = Pool<M, S> { line: new_line<M>(), seats: new_seats<M, S>(), capacity }
+    let own = Pool<M, S> { line: new_line<M>(capacity), seats: new_seats<M, S>() }
     let result = scope {
         // Written out because Blood can't compile a `fork` in a loop before a call to `body`
         // (wiki/blood-issues.md). The ones past `workers` return at once.
@@ -645,7 +655,7 @@ pub fn pool_with<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discar
     release: (move S) -> () from { release },
     body: Pool<M, S> -> R from { body },
 ) -> R needs { std.tasks.Tasks } requires workers > 0 && capacity > 0 {
-    let own = Pool<M, S> { line: new_line<M>(), seats: new_seats<M, S>(), capacity }
+    let own = Pool<M, S> { line: new_line<M>(capacity), seats: new_seats<M, S>() }
     let result = scope {
         // Written out because Blood can't compile a `fork` in a loop before a call to `body`
         // (wiki/blood-issues.md). The ones past `workers` return at once.

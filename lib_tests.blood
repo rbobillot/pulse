@@ -91,9 +91,11 @@ priv fn check_service() needs { std.tasks.Tasks, Prices } {
     assert total == Result<u64, Error>.Ok(15)
 }
 
-/// Whether the mailbox closes by itself while we keep knocking.
+/// Whether the actor refuses messages within ten seconds. On a busy machine a cancelled one can take a
+/// fifth of a second to notice. It naps between tries, so that other tasks can run.
 priv fn closes_soon(r: Ref<CounterMsg>) -> bool {
-    for _ in 0..5_000_000 {
+    let nap = std.sync.WaitFlag.new()
+    for _ in 0..10_000 {
         match r.try_send(CounterMsg.Add(1)) {
             .Ok(_) => (),
             .Err(.Full { item }) => Message.decline(move item),
@@ -102,6 +104,7 @@ priv fn closes_soon(r: Ref<CounterMsg>) -> bool {
                 return true
             },
         }
+        let _ = nap.wait_timeout(1_000_000)
     }
     false
 }
