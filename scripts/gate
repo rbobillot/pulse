@@ -26,7 +26,7 @@ docs() {
   out=$("$hemadoc" check --strict --config wiki/hemadoc.toml --repository rbobillot/pulse 2>&1) || { echo "$out"; return 1; }
   while read -r at; do
     if sed -n "${at##*:}p" "${at%:*}" | grep -q '^ *```blood'; then echo "$at: this Blood block is in no tracked file"; bad=1; fi
-  done < <(grep snippet-unlinked <<<"$out" | grep -oE '(README|docs/[^: ]+)\.md:[0-9]+')
+  done < <(grep snippet-unlinked <<<"$out" | grep -v 'several places hold these lines' | grep -oE '(README|docs/[^: ]+)\.md:[0-9]+')
   return $bad
 }
 
