@@ -27,11 +27,8 @@ pub fn Me.after<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
     move msg: M,
 ) {
     let at = now().saturating_add(std.num.max(delay.ns, 0).to_u64())
-    let id = me.pool.line.with { l => l.hub.with { h => next_watch(h) } }
-    let new: Option<Watch<M>> = .Some(Watch<M> { id, msg })
-    me.turn.inbox.with_mutex { mut i => add_watch(mut i, mut new) }
-    match move new { .Some(w) => drop_watch(move w), .None => () }
-    me.pool.line.with { l => l.hub.with { h => remind(h, Due { at, ticket: Ticket { seat: me.turn.seat, watch: id } }) } }
+    let ticket = keep_message(me, move msg)
+    me.pool.line.with { l => l.hub.with { h => remind(h, Due { at, ticket }) } }
 }
 
 priv fn remind(h: Hub, new: Due) {

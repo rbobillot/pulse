@@ -193,7 +193,7 @@ test "reminders are sorted by time" (seed: u64) {
     let times: Vec<u64> = []
     for _ in 0..seed % 50 { times.push(random.below(20)) }
     let all: Vec<Due> = []
-    for at in times { push_due(mut all, Due { at, ticket: Ticket { seat: 0, watch: 0 } }) }
+    for at in times { push_due(mut all, Due { at, ticket: Ticket { seat: 0, at: 0, watch: 0 } }) }
     let got: Vec<u64> = []
     while all.len() > 0 { got.push(pop_due(mut all).at) }
     times.sort()
