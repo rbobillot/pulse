@@ -1,0 +1,184 @@
+/// News of an actor that ended, for the actors that [[Me.watch]] it.
+///
+/// Blood can't store values of different types together, so the actor that is watched knows its watchers
+/// by number only: a [[Hub]] and a [[Ticket]]. The message itself waits in the watcher's inbox, and a
+/// worker of the watcher's pool, which knows its type, delivers it.
+namespace pulse
+
+/// The part of a [[Line]] that doesn't depend on the type of its messages.
+///
+/// Only the worker that holds `searching` looks around for work. It calls another one, asleep on `bell`,
+/// when it found some and there's more. So a light load keeps few workers awake.
+///
+/// `busy` counts the actors that have a turn coming or running, and the tickets. At 0, nothing is left
+/// to do.
+priv struct Hub {
+    bell: std.sync.Channel<u64>,
+    quiet: std.sync.Channel<u64>,
+    searching: std.sync.Atomic<u32>,
+    asleep: std.sync.Atomic<u32>,
+    busy: std.sync.Atomic<u64>,
+    ending: std.sync.Atomic<u32>,
+    tickets: std.sync.Mutex<Vec<Ticket>>,
+    ticketed: std.sync.Atomic<u64>,
+    last_watch: std.sync.Atomic<u64>,
+}
+
+/// Which message of which actor to deliver. `watch` is never used twice in a pool, so an actor that took
+/// over the seat of another can't get its news.
+@derive(Copy)
+priv struct Ticket { seat: u64, watch: u64 }
+
+/// Tells one watcher.
+priv struct Notice { hub: std.sync.Shared<Hub>, ticket: Ticket }
+
+/// Who wants to know when an actor ends.
+priv struct End { ended: bool, notices: Vec<Notice> }
+
+/// A message that waits in its actor's inbox until another actor ends.
+priv struct Watch<M> { id: u64, msg: M }
+
+priv fn new_hub() -> std.sync.Shared<Hub> {
+    std.sync.Shared.new(Hub {
+        bell: std.sync.Channel.new<u64>(1),
+        quiet: std.sync.Channel.new<u64>(1),
+        searching: std.sync.Atomic.new<u32>(0),
+        asleep: std.sync.Atomic.new<u32>(0),
+        busy: std.sync.Atomic.new<u64>(0),
+        ending: std.sync.Atomic.new<u32>(0),
+        tickets: std.sync.Mutex.new<Vec<Ticket>>([]),
+        ticketed: std.sync.Atomic.new<u64>(0),
+        last_watch: std.sync.Atomic.new<u64>(0),
+    })
+}
+
+priv fn drop_hub(move hub: std.sync.Shared<Hub>) {
+    std.sync.Shared.release_with<Hub>(move hub) { move h =>
+        let Hub { bell, quiet, searching: _, asleep: _, busy: _, ending: _, tickets, ticketed: _, last_watch: _ } = move h
+        let _ = std.sync.Mutex.into_inner(move tickets)
+        std.sync.Channel.release(move bell)
+        std.sync.Channel.release(move quiet)
+    }
+}
+
+/// Wakes a worker, unless one already looks for work or none sleeps.
+priv fn call_worker(h: Hub) {
+    std.sync.fence(std.sync.Ordering.SeqCst)
+    if h.asleep.load(std.sync.Ordering.SeqCst) == 0 || h.searching.load(std.sync.Ordering.SeqCst) != 0 { return }
+    if take_search(h) { let _ = h.bell.try_send(1); () }
+}
+
+priv fn take_search(h: Hub) -> bool {
+    let (_, mine) = h.searching.compare_exchange(0, 1, std.sync.Ordering.SeqCst, std.sync.Ordering.SeqCst)
+    mine
+}
+
+/// One thing less to do. The last one lets a pool that is ending go on.
+priv fn one_done(h: Hub) {
+    if h.busy.fetch_sub(1, std.sync.Ordering.SeqCst) == 1 && h.ending.load(std.sync.Ordering.SeqCst) == 1 {
+        let _ = h.quiet.try_send(1)
+        ()
+    }
+}
+
+priv fn drop_notice(move n: Notice) { drop_hub(move n.hub) }
+
+/// Hands the ticket to the watcher's pool. It counts as work there, so a pool can't end in between.
+priv fn tell_watcher(move n: Notice) {
+    let ticket = n.ticket
+    n.hub.with { h =>
+        let _ = h.busy.fetch_add(1, std.sync.Ordering.SeqCst)
+        h.tickets.with { mut all => all.push(ticket) }
+        let _ = h.ticketed.fetch_add(1, std.sync.Ordering.SeqCst)
+        call_worker(h)
+    }
+    drop_notice(move n)
+}
+
+/// Sends `msg` to this actor when the one behind `other` ends, for whatever reason, or at once if it
+/// already did. It comes after everything the other one sent here, and always finds room.
+///
+/// Watching keeps neither actor alive: one that nobody has an address of still ends. An actor that wants
+/// to hear the news anyway keeps [[Me.address]] in its state.
+pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable, N: ?Discard + std.Portable + std.Storable + Message>(
+    me: Me<M, S>,
+    other: Ref<N>,
+    move msg: M,
+) {
+    let hub = me.pool.line.with { l => l.hub.share() }
+    let id = hub.with { h => h.last_watch.fetch_add(1, std.sync.Ordering.Relaxed) }
+    let new: Option<Watch<M>> = .Some(Watch<M> { id, msg })
+    me.turn.inbox.with_mutex { mut i => match move std.mem.replace(mut new, .None) { .Some(w) => i.watches.push(move w), .None => () } }
+    match move new { .Some(w) => drop_watch(move w), .None => () }
+    let notice: Option<Notice> = .Some(Notice { hub, ticket: Ticket { seat: me.turn.seat, watch: id } })
+    match other.to {
+        .Sink { mailbox: _, end } => end.with_mutex { mut e => sign_up(mut e, mut notice) },
+        .Door(d) => d.inbox.with_mutex { mut i => sign_up(mut i.end, mut notice) },
+    }
+    // Too late to sign up: the news is there already.
+    match move notice { .Some(n) => tell_watcher(move n), .None => () }
+}
+
+priv fn sign_up(mut end: End, mut notice: Option<Notice>) {
+    if end.ended { return }
+    match move std.mem.replace(mut notice, .None) { .Some(n) => end.notices.push(move n), .None => () }
+}
+
+/// Marks an actor as ended and returns who to [[tell_watcher]]. The second time there's nobody left.
+priv fn close_end(mut end: End) -> Vec<Notice> {
+    end.ended = true
+    std.mem.replace(mut end.notices, [])
+}
+
+priv fn tell_watchers(move notices: Vec<Notice>) { for n in move notices { tell_watcher(move n) } }
+
+/// Moves the messages whose actors ended into the inboxes of their watchers.
+priv fn deliver<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(l: Line<M>, s: Seats<M, S>, h: Hub) {
+    let tickets: Vec<Ticket> = []
+    h.tickets.with { mut all => std.mem.swap(mut all, mut tickets) }
+    let _ = h.ticketed.fetch_sub(tickets.len(), std.sync.Ordering.SeqCst)
+    for t in tickets {
+        let to: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>> = s.shelves[t.seat % SHELVES].with { mut on =>
+            match on.seats[t.seat / SHELVES].inbox { .Some(i) => .Some(i.share()), .None => .None }
+        }
+        match move to { .Some(inbox) => deliver_one(l, move inbox, t), .None => () }
+        one_done(h)
+    }
+}
+
+/// Nothing is there any more if the watcher ended, and it takes no news if it was told to stop.
+priv fn deliver_one<M: ?Discard + std.Portable + std.Storable + Message>(l: Line<M>, move inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>, t: Ticket) {
+    let refused: Vec<Watch<M>> = []
+    let joins = inbox.with_mutex { mut i =>
+        match move take_watch(mut i, t.watch) {
+            .None => false,
+            .Some(w) => {
+                if i.open {
+                    let Watch { id: _, msg: news } = move w
+                    i.items.push(move news)
+                    let joins = !i.queued
+                    i.queued = true
+                    if joins { l.hub.with { h => let _ = h.busy.fetch_add(1, std.sync.Ordering.SeqCst); () } }
+                    joins
+                } else {
+                    refused.push(move w)
+                    false
+                }
+            },
+        }
+    }
+    drop_watches(move refused)
+    if joins { join_line(l, Turn<M> { inbox: move inbox, seat: t.seat }) } else { drop_inbox(move inbox) }
+}
+
+priv fn take_watch<M: ?Discard + std.Portable + std.Storable + Message>(mut i: Inbox<M>, id: u64) -> Option<Watch<M>> {
+    for at in 0..i.watches.len() { if i.watches[at].id == id { return (try i.watches.swap_remove(at)).ok() } }
+    .None
+}
+
+priv fn drop_watches<M: ?Discard + std.Portable + Message>(move watches: Vec<Watch<M>>) { for w in move watches { drop_watch(move w) } }
+
+priv fn drop_watch<M: ?Discard + std.Portable + Message>(move w: Watch<M>) {
+    let Watch { id: _, msg } = move w
+    Message.decline(move msg)
+}

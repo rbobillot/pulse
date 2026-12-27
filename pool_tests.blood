@@ -298,7 +298,7 @@ test "threads: cancelled senders leave nothing in a full inbox" {
                 }
                 if sent is .Ok(_) { accepted += 1 }
             }
-            let left = match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.waiting.len() }, .Sink(_) => 0 }
+            let left = match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.waiting.len() }, .Sink { mailbox: _, end: _ } => 0 }
             gate.close()
             r.release()
             (accepted, left)

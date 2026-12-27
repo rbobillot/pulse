@@ -249,7 +249,7 @@ priv fn check_debt_while_leaving() needs { std.tasks.Tasks } {
                 live(c, mut life, move msg, me)
                 if stays || leaves { ready.count_down() } else { owes.count_down() }
                 if stays && told.wait_timeout(std.time.millis(1_000)) { add(in_time) }
-                if leaves { me.pool.line.with { l => while !l.bell.is_closed() {} } }
+                if leaves { me.pool.line.with { l => l.hub.with { h => while !h.bell.is_closed() {} } } }
             }, { move life => end_life(c, move life) }) { p =>
                 match hand.try_send(p.start(new_life(c))) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
                 owes.wait()
