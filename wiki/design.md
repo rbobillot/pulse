@@ -1,7 +1,7 @@
 ---
 kind: module
 description: How spawn, ask and the pool work inside, and the invariants a change must keep.
-paths: [lib.blood, lib_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood]
+paths: [lib.blood, lib_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood]
 checked: 52f8fba
 ---
 
@@ -45,6 +45,17 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 
 **`pool_with`** is the same pool. Each worker lends its `Me` to the handler, with the current turn in it. `release` frees a state in two places: `vacate`, when an actor ends, and `empty_seats`, for those that are left. `pool` passes a `release` that does nothing.
 
+## What happens in `me.watch`
+
+1. The message goes in the watcher's inbox, as a `Watch` with a number that this pool never used before.
+2. The other actor gets a `Notice`: the watcher's `Hub`, seat and number. If it had ended, step 3 happens at once.
+3. When an actor ends, `end_actor` releases its state, then `tell_watcher` leaves a `Ticket` in each hub and calls a worker.
+4. `next_turn` looks for tickets first. `deliver` finds the seat, and the watch by its number, and moves the message to the inbox. If the seat has another actor by then, the number isn't there.
+
+The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other.
+
+The inbox of every actor is kept small, because its size costs speed ([decision 10](decisions/0010-news-of-actors-that-ended.md)). What few of them need is in `Aside`.
+
 ## Invariants
 
 | Must stay true | Because | Test |
@@ -67,6 +78,8 @@ For the pool:
 | A state is taken out of its seat before it's released | It would be released twice | `a cancelled tree is finished`, `an actor started too late is finished` |
 | Only a turn ends an actor that has one | Its handler may still give out an address | `an actor can always give its own address` |
 | An actor started while the pool ends refuses messages | Nobody may be left to handle them | `a closed pool starts closed actors` |
+| A watch is delivered or declined, once | Someone may wait for the `Reply` in it | `a watcher that ends declines what it waited to say`, `news always finds room` |
+| The number of a watch is never used again | The next actor in the seat would get its news | `news is only for the one who watched` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |
 | A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts`, `a worker that leaves late still pays the debts` |
 

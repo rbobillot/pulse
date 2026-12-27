@@ -1,0 +1,28 @@
+---
+kind: decision
+description: How `me.watch` reaches a watcher of any type, what it promises, and why the inbox of every actor became smaller.
+paths: [watch.blood, watch_tests.blood, pool.blood, examples/desk.blood]
+checked: f43d78e
+---
+
+# 10. The watched actor knows a number, not an address
+
+**Context.** A room wants to know when a member leaves ([#7](https://github.com/rbobillot/pulse/issues/7)). The two have different message types, and Blood has no `dyn` and can't store a closure. So an actor can't keep a list of watchers of any type.
+
+**Decision.**
+
+- **The watcher writes the message in advance**, and it waits in the watcher's own inbox. The watched actor keeps a `Notice`: the watcher's `Hub`, its seat and the number of the watch. A `Hub` is the part of a pool that doesn't depend on a type.
+- **When an actor ends, it leaves a `Ticket` in each of those hubs.** A worker of that pool, which knows the type, moves the message to the inbox. So it works between pools, and nothing is cast.
+- **A ticket counts in `busy`.** Otherwise the watcher's pool could end between the two steps.
+- **News gets in even when the mailbox is full.** The one that brings it is a worker, and it must not wait. There is at most one for each `watch`.
+- **Watching keeps nobody alive**, as in Erlang and Akka. If it did, a lobby that watches the rooms it keeps would never end.
+
+**What we tried first.** The new fields were in every inbox, 56 bytes more. With 10,000 actors, that alone made one worker about 20% slower: adding 56 unused bytes to 0.2.0 did the same. So what few actors need is now in `Aside`, made on first use, and `capacity` is kept once per pool. Moving the counters apart in memory changed nothing.
+
+**Accepted.**
+
+- There is no `unwatch`. Entries of watchers that ended stay with a long-lived actor until it ends, 24 bytes each.
+- News of two actors can come in either order, as two workers can each bring one.
+- A sleeping worker can't miss a ticket, because it checks `ticketed` once more after it says it's `asleep`. No test shows it: the gap is a few nanoseconds.
+
+**Measured** on 2026-12-27 against 0.2.0. A million unused actors take about 8% less memory, 169,620 KB instead of 184,040. Medians for empty messages between 10,000 actors, on the PC: 78 → 91 ns with one worker (the best runs are level), 237 → 193 with two, 84 → 85 with four.
