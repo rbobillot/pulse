@@ -13,10 +13,13 @@ pub trait Message {
 }
 
 /// An actor's address. Anyone holding one can send it messages.
-pub linear struct Ref<M> { priv sink: std.sync.Sink<M> }
+pub struct Ref<M> { priv to: Way<M> }
+
+/// An actor of its own, from [[spawn]], or one of a [[pool]].
+priv enum Way<M> { Sink(std.sync.Sink<M>), Door(Door<M>) }
 
 /// The right to answer one question, once. It's linear, so a handler can't drop one by accident:
-/// it has to answer, decline, or keep it for later.
+/// it has to answer, decline, or pass it on in another message.
 pub linear struct Reply<T> { priv slot: std.sync.Shared<Slot<T>> }
 
 /// Where one answer arrives, shared by the asker and its [[Reply]]. `answer` has its final value once
@@ -48,36 +51,60 @@ pub enum Error {
 }
 
 /// Queues `msg`, waiting while the mailbox is full. Declines `msg` if it can't be queued.
-pub fn Ref.send<M: ?Discard + std.Portable + Message>(r: Ref<M>, move msg: M) fails { Error } {
-    match r.sink.send(move msg) {
+pub fn Ref.send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>, move msg: M) fails { Error } {
+    let sent = match r.to {
+        .Sink(sink) => sink.send(move msg),
+        .Door(door) => door_send(door, move msg),
+    }
+    match move sent {
         .Ok(_) => (),
-        .Err(.Full { item }) | .Err(.Closed { item }) => {
+        .Err(.Closed { item }) => {
             Message.decline(move item)
             fail cancelled_or(Error.Stopped)
+        },
+        .Err(.Full { item }) => {
+            Message.decline(move item)
+            fail Error.Cancelled
         },
     }
 }
 
 /// Queues `msg` only if there's room right now; otherwise hands it back in `.Full` or `.Closed`.
-pub fn Ref.try_send<M: ?Discard + std.Portable>(r: Ref<M>, move msg: M) -> Result<(), std.sync.SendError<M>> {
-    r.sink.try_send(move msg)
+pub fn Ref.try_send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>, move msg: M) -> Result<(), std.sync.SendError<M>> {
+    match r.to {
+        .Sink(sink) => sink.try_send(move msg),
+        .Door(door) => door_try_send(door, move msg),
+    }
 }
 
 /// Asks the actor to stop: it takes no new messages, handles those already queued, then ends.
-pub fn Ref.stop<M: ?Discard + std.Portable>(r: Ref<M>) { r.sink.close() }
+pub fn Ref.stop<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>) {
+    match r.to {
+        .Sink(sink) => sink.close(),
+        .Door(door) => door_close(door),
+    }
+}
 
 /// Another address for the same actor, to give to someone else. Release each one.
-pub fn Ref.share<M: ?Discard + std.Portable>(r: Ref<M>) -> Ref<M> { Ref<M> { sink: r.sink.share() } }
+pub fn Ref.share<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>) -> Ref<M> {
+    match r.to {
+        .Sink(sink) => Ref<M> { to: .Sink(sink.share()) },
+        .Door(door) => Ref<M> { to: .Door(door_share(door)) },
+    }
+}
 
-pub fn Ref.release<M: ?Discard + std.Portable>(move r: Ref<M>) {
-    let Ref { sink } = move r
-    std.sync.Sink.release(move sink)
+pub fn Ref.release<M: ?Discard + std.Portable + std.Storable + Message>(move r: Ref<M>) {
+    let Ref { to } = move r
+    match move to {
+        .Sink(sink) => std.sync.Sink.release(move sink),
+        .Door(door) => door_release(move door),
+    }
 }
 
 /// Sends the message `question` builds around a [[Reply]], then waits for the answer.
 ///
 /// An actor that asks itself, or two that ask each other, wait forever; [[Ref.ask_timeout]] doesn't.
-pub fn Ref.ask<M: ?Discard + std.Portable + Message, T: std.Portable + std.Storable>(
+pub fn Ref.ask<M: ?Discard + std.Portable + std.Storable + Message, T: std.Portable + std.Storable>(
     r: Ref<M>,
     question: (move Reply<T>) -> M,
 ) -> T fails { Error } {
@@ -93,7 +120,7 @@ pub fn Ref.ask<M: ?Discard + std.Portable + Message, T: std.Portable + std.Stora
 /// It's a limit on waiting, not a deadline. While the mailbox is full it runs over a little, about 6%
 /// of a long timeout, and an answer that arrives meanwhile is returned. Tasks waiting in [[Ref.send]]
 /// get the free places first, so under steady pressure a short timeout often fails.
-pub fn Ref.ask_timeout<M: ?Discard + std.Portable + Message, T: std.Portable + std.Storable>(
+pub fn Ref.ask_timeout<M: ?Discard + std.Portable + std.Storable + Message, T: std.Portable + std.Storable>(
     r: Ref<M>,
     timeout: std.time.Duration,
     question: (move Reply<T>) -> M,
@@ -109,7 +136,7 @@ pub fn Ref.ask_timeout<M: ?Discard + std.Portable + Message, T: std.Portable + s
 ///
 /// It adds up the naps rather than reading a clock, which Blood refuses in deterministic tests. Each
 /// nap runs a little over, so a wait for room can too.
-priv fn send_within<M: ?Discard + std.Portable + Message, T: std.Portable + std.Storable>(
+priv fn send_within<M: ?Discard + std.Portable + std.Storable + Message, T: std.Portable + std.Storable>(
     r: Ref<M>,
     slot: std.sync.Shared<Slot<T>>,
     budget: u64,
@@ -119,7 +146,7 @@ priv fn send_within<M: ?Discard + std.Portable + Message, T: std.Portable + std.
     let pause = 20_000
     let item = move msg
     loop {
-        match r.sink.try_send(move item) {
+        match move r.try_send(move item) {
             .Ok(_) => return left,
             .Err(.Closed { item: back }) => {
                 Message.decline(move back)
@@ -180,11 +207,15 @@ priv fn fill_slot<T: std.Portable + std.Storable>(move slot: std.sync.Shared<Slo
     drop_slot(move slot)
 }
 
+/// How many times to look for something before sleeping. In deterministic tests tasks take turns, so
+/// nothing new can arrive while one of them looks.
+priv fn patience(times: u64) -> u64 { if std.perf.steps() > 0 { 1 } else { times } }
+
 /// Whether the slot was filled, rather than the wait ended by cancellation or after `timeout`
 /// nanoseconds.
 priv fn wait_slot<T: std.Portable>(slot: std.sync.Shared<Slot<T>>, timeout: Option<u64>) -> bool {
     slot.with { s =>
-        for _ in 0..CHECKS { if s.state.load(std.sync.Ordering.Acquire) == ANSWERED { return true } }
+        for _ in 0..patience(CHECKS) { if s.state.load(std.sync.Ordering.Acquire) == ANSWERED { return true } }
         let (_, asleep) = s.state.compare_exchange(PENDING, ASLEEP, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
         // The answer may land just as the wait gives up: it still counts.
         !asleep || s.wake.wait_cancel(timeout) || s.state.load(std.sync.Ordering.Acquire) == ANSWERED
@@ -208,7 +239,7 @@ priv fn cancelled_or(why: Error) -> Error { if std.tasks.scope_cancelled() { Err
 ///
 /// Cancellation ends the loop early. Closing the mailbox and declining the rest right here means no
 /// later message is accepted then forgotten, and nobody waits for an answer that can't come.
-priv fn drive<M: ?Discard + std.Portable + Message, S: std.Portable>(
+priv fn drive<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable>(
     mailbox: std.sync.Channel<M>,
     seat: std.sync.Channel<S>,
     handle: (mut S, move M) -> () from { handle },
@@ -224,17 +255,17 @@ priv fn drive<M: ?Discard + std.Portable + Message, S: std.Portable>(
 /// everything already queued. Returns `body`'s result.
 ///
 /// `handle` gets the actor's state and one message at a time, and may use any service its caller
-/// has. `capacity` bounds the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects
+/// has. The state can't hold a [[Ref]] or a [[Reply]]. `capacity` bounds the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects
 /// every message you sent before. If the surrounding task is cancelled, messages still queued are
 /// declined instead of handled.
-pub fn spawn<M: ?Discard + std.Portable + Message, S: std.Portable, R: ?Discard>(
+pub fn spawn<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable, R: ?Discard>(
     move state: S,
     capacity: u64,
     handle: (mut S, move M) -> () from { handle },
     body: Ref<M> -> R from { body },
 ) -> R needs { std.tasks.Tasks } requires capacity > 0 {
     let mailbox = std.sync.Channel.new<M>(capacity)
-    let address = Ref<M> { sink: mailbox.sink() }
+    let address = Ref<M> { to: .Sink(mailbox.sink()) }
     let seat = std.sync.Channel.new<S>(1)
     let _ = seat.try_send(move state)
     let result = scope {

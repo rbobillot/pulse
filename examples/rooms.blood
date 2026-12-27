@@ -1,33 +1,39 @@
-/// A thousand chat rooms in one actor. Each room is a row in its state, not an actor of its own.
-/// Run it: `blood run examples.rooms.main`
+/// Ten thousand chat rooms, each an actor, on four workers. Run it: `blood run examples.rooms.main`
 namespace examples.rooms
 
-enum Msg { Post { room: u64 }, Posts { room: u64, reply: pulse.Reply<u64> } }
+enum Msg { Post(str), Count(pulse.Reply<u64>) }
 
 impl pulse.Message for Msg {
     fn decline(move msg: Msg) {
         match move msg {
-            .Post { .. } => (),
-            .Posts { room: _, reply } => reply.decline(),
+            .Post(_) => (),
+            .Count(reply) => reply.decline(),
         }
     }
 }
 
-fn host(mut posts: Map<u64, u64>, move msg: Msg) {
+/// One room: its state is its posts.
+fn room(mut posts: Vec<str>, move msg: Msg) {
     match move msg {
-        .Post { room } => posts.insert(room, (posts.get(room) ?? 0) + 1),
-        .Posts { room, reply } => reply.send(posts.get(room) ?? 0),
+        .Post(text) => posts.push(text),
+        .Count(reply) => reply.send(posts.len()),
     }
 }
 
-fn chat(rooms: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {
-    for i in 0..3000 { rooms.send(Msg.Post { room: i % 1000 })? }
-    rooms.ask({ move reply => Msg.Posts { room: 7, reply } })?
+fn chat(rooms: Vec<pulse.Ref<Msg>>) -> u64 fails { pulse.Error } {
+    for n in 0..30_000u64 { rooms[n % 10_000].send(Msg.Post("hello from $n"))? }
+    rooms[7].ask({ move reply => Msg.Count(reply) })?
 }
 
 pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
     provide { std.tasks.PoolTasks } {
-        let posts = pulse.spawn(Map.new<u64, u64>(), 64, host) { rooms => try chat(rooms) }
+        let posts = pulse.pool(4, 64, room) { pool =>
+            let rooms: Vec<pulse.Ref<Msg>> = []
+            for _ in 0..10_000 { rooms.push(pool.start([])) }
+            let posts = try chat(rooms)
+            for r in move rooms { r.release() }
+            posts
+        }
         std.sys.Stdio.eprintln("room 7 has ${posts?} posts")
     }
 }

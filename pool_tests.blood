@@ -1,0 +1,343 @@
+namespace pulse
+
+/// Starts `n` counters, sends each of them `each` ones, and adds up what they say.
+priv fn crowd(workers: u64, capacity: u64, n: u64, each: u64) -> u64 needs { std.tasks.Tasks } {
+    pool(workers, capacity, count) { p =>
+        let actors: Vec<Ref<CounterMsg>> = []
+        for _ in 0..n { actors.push(p.start(0)) }
+        for _ in 0..each { for i in 0..n { let _ = add_ones(actors[i], 1) } }
+        let sum = 0
+        for i in 0..n { sum += total_of(actors[i]).ok() ?? 0 }
+        for r in move actors { r.release() }
+        sum
+    }
+}
+
+/// A message that travels: each actor passes it on until `hops` is 0, then the last one counts it.
+priv enum Relay { Hop { hops: u64, next: Ref<Relay> }, Flood { to: Vec<Ref<Relay>> }, Tick }
+
+priv impl Message for Relay {
+    fn decline(move msg: Relay) {
+        match move msg {
+            .Hop { hops: _, next } => next.release(),
+            .Flood { to } => { for r in move to { r.release() } },
+            .Tick => (),
+        }
+    }
+}
+
+priv struct Tally { hops: std.sync.Atomic<u64>, ticks: std.sync.Atomic<u64>, refused: std.sync.Atomic<u64> }
+priv fn new_tally() -> Tally { Tally { hops: std.sync.Atomic.new<u64>(0), ticks: std.sync.Atomic.new<u64>(0), refused: std.sync.Atomic.new<u64>(0) } }
+priv fn add(n: std.sync.Atomic<u64>) { let _ = n.fetch_add(1, std.sync.Ordering.Relaxed); () }
+priv fn read(n: std.sync.Atomic<u64>) -> u64 { n.load(std.sync.Ordering.SeqCst) }
+
+priv fn relay(tally: Tally, move msg: Relay) {
+    match move msg {
+        .Hop { hops, next } => {
+            add(tally.hops)
+            if hops > 0 {
+                let onward = next.share()
+                if (try next.send(Relay.Hop { hops: hops - 1, next: move onward })) is .Err(_) { add(tally.refused) }
+            }
+            next.release()
+        },
+        .Flood { to } => {
+            for i in 0..to.len() { if (try to[i].send(Relay.Tick)) is .Err(_) { add(tally.refused) } }
+            for r in move to { r.release() }
+        },
+        .Tick => add(tally.ticks),
+    }
+}
+
+/// The block returns at once, but the actors still have 200 hops to make between them.
+priv fn check_settles() needs { std.tasks.Tasks } {
+    let tally = new_tally()
+    pool(2, 4, { mut _s: u64, move msg: Relay => relay(tally, move msg) }) { p =>
+        let a = p.start(0)
+        let b = p.start(0)
+        let _ = try a.send(Relay.Hop { hops: 200, next: b.share() })
+        a.release()
+        b.release()
+    }
+    assert (read(tally.hops), read(tally.refused)) == (201u64, 0u64)
+}
+
+/// One actor messages more actors than the line holds, with a single worker to serve them all.
+priv fn check_flood(n: u64) needs { std.tasks.Tasks } {
+    let tally = new_tally()
+    pool(1, 1, { mut _s: u64, move msg: Relay => relay(tally, move msg) }) { p =>
+        let to: Vec<Ref<Relay>> = []
+        for _ in 0..n { to.push(p.start(0)) }
+        let first = p.start(0)
+        let _ = try first.send(Relay.Flood { to: move to })
+        first.release()
+    }
+    assert (read(tally.ticks), read(tally.refused)) == (n, 0u64)
+}
+
+priv fn check_pool_stop() needs { std.tasks.Tasks } {
+    let (queued, late, answer, other) = pool(2, 8, count) { p =>
+        let r = p.start(0)
+        let beside = p.start(1)
+        let queued = add_ones(r, 5)
+        r.stop()
+        r.stop()
+        let out = (queued, add_ones(r, 3), total_of(r), total_of(beside))
+        r.release()
+        beside.release()
+        out
+    }
+    assert (queued, late) == (5u64, 0u64)
+    assert answer == Result<u64, Error>.Err(Error.Stopped)
+    assert other == Result<u64, Error>.Ok(1)
+}
+
+/// Four tasks share one address of an actor whose mailbox holds one message.
+priv fn check_pool_senders() needs { std.tasks.Tasks } {
+    let total = pool(2, 1, count) { p =>
+        let r = p.start(0)
+        let sent = scope {
+            let a = fork { add_ones(r, 50) }
+            let b = fork { add_ones(r, 50) }
+            let c = fork { add_ones(r, 50) }
+            let d = fork { add_ones(r, 50) }
+            a.join_ok() + b.join_ok() + c.join_ok() + d.join_ok()
+        }
+        let total = total_of(r)
+        r.release()
+        (sent, total)
+    }
+    assert total == (200u64, Result<u64, Error>.Ok(200))
+}
+
+/// A sender that is cancelled while it waits for room hears so. The actor then goes on as if nothing
+/// happened.
+priv fn check_cancelled_sender() needs { std.tasks.Tasks } {
+    let gate = std.sync.Channel.new<u64>(1)
+    let ready = std.sync.Channel.new<u64>(1)
+    let (sent, total) = pool(1, 1, { mut total: u64, move msg: CounterMsg =>
+        let _ = ready.try_send(1)
+        let _ = try gate.recv()
+        count(mut total, move msg)
+    }) { p =>
+        let r = p.start(0)
+        let _ = add_ones(r, 1)
+        let _ = try ready.recv()
+        let _ = add_ones(r, 1)
+        let sent = scope {
+            std.tasks.scope_token().cancel()
+            try r.send(CounterMsg.Add(1))
+        }
+        gate.close()
+        let total = total_of(r)
+        r.release()
+        (sent, total)
+    }
+    gate.release()
+    ready.release()
+    assert sent == Result<(), Error>.Err(Error.Cancelled)
+    assert total == Result<u64, Error>.Ok(2)
+}
+
+/// The first actor is stuck at `gate`. The second one must answer all the same.
+priv fn check_slow_neighbour() needs { std.tasks.Tasks } {
+    let gate = std.sync.Channel.new<u64>(1)
+    let (quick, late, slow) = pool(2, 4, { mut total: u64, move msg: CounterMsg =>
+        if total == 100 { let _ = try gate.recv(); () }
+        count(mut total, move msg)
+    }) { p =>
+        let stuck = p.start(100)
+        let free = p.start(0)
+        let _ = add_ones(stuck, 1)
+        let sent = add_ones(free, 20)
+        let quick = total_of(free).ok() ?? 0
+        let late = total_within(stuck, 5)
+        gate.close()
+        let slow = total_of(stuck)
+        stuck.release()
+        free.release()
+        assert sent == 20
+        (quick, late, slow)
+    }
+    gate.release()
+    assert quick == 20
+    assert late == Result<u64, Error>.Err(Error.TimedOut)
+    assert slow == Result<u64, Error>.Ok(101)
+}
+
+/// An address may leave the block. The actor doesn't.
+priv fn check_outlives() needs { std.tasks.Tasks } {
+    let r = pool(1, 4, count) { p => p.start(0) }
+    let sent = add_ones(r, 1)
+    let answer = total_of(r)
+    r.release()
+    assert sent == 0
+    assert answer == Result<u64, Error>.Err(Error.Stopped)
+}
+
+/// Actors come and go one after another. The places of those that ended serve again.
+priv fn check_reuse(n: u64) needs { std.tasks.Tasks } {
+    let (sum, places) = pool(2, 4, count) { p =>
+        let sum = 0
+        for _ in 0..n {
+            let r = p.start(1)
+            sum += total_of(r).ok() ?? 0
+            r.release()
+        }
+        let places = p.seats.with { s =>
+            let places = 0
+            for k in 0..SHELVES { places += s.shelves[k].with { mut on => on.seats.len() } }
+            places
+        }
+        (sum, places)
+    }
+    assert sum == n
+    assert places < n / 2
+}
+
+test "fibers: a pool runs many actors" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { assert crowd(3, 2, 20, 3) == 60 } }
+test "fibers: a pool ends once its actors have nothing left to say" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_settles() } }
+test "fibers: an actor of a pool can stop, alone" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_pool_stop() } }
+test "fibers: senders wait for room in a pool" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_pool_senders() } }
+test "fibers: a sender cancelled while it waits is told so" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_cancelled_sender() } }
+test "fibers: a stuck actor doesn't stop the others" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_slow_neighbour() } }
+test "fibers: an address that outlives its pool is refused" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_outlives() } }
+
+test "threads: a pool runs many actors" { provide { std.tasks.PoolTasks } { assert crowd(4, 4, 5_000, 3) == 15_000 } }
+test "threads: a pool ends once its actors have nothing left to say" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_settles() } } }
+test "threads: a pool takes any number of workers" { provide { std.tasks.PoolTasks } { assert (crowd(1, 4, 10, 3), crowd(64, 4, 100, 3)) == (30u64, 300u64) } }
+test "threads: one actor can message more actors than the line holds" { provide { std.tasks.PoolTasks } { check_flood(5_000) } }
+test "threads: an actor of a pool can stop, alone" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_pool_stop() } } }
+test "threads: senders wait for room in a pool" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_pool_senders() } } }
+test "threads: a sender cancelled while it waits is told so" { provide { std.tasks.PoolTasks } { check_cancelled_sender() } }
+test "threads: a stuck actor doesn't stop the others" { provide { std.tasks.PoolTasks } { check_slow_neighbour() } }
+test "threads: an address that outlives its pool is refused" { provide { std.tasks.PoolTasks } { check_outlives() } }
+test "threads: places in a pool are used again" { provide { std.tasks.PoolTasks } { check_reuse(2_000) } }
+
+/// The first handler cancels the pool's own task. Everything sent before or after must end, and the
+/// asker must hear the truth.
+test "threads: a cancelled pool refuses and declines" {
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..200 {
+            let (answer, refused) = scope {
+                let here = std.tasks.scope_token()
+                pool(2, 1, { mut total: u64, move msg: CounterMsg =>
+                    here.cancel()
+                    count(mut total, move msg)
+                }) { p =>
+                    let r = p.start(0)
+                    let _ = add_ones(r, 1)
+                    let out = (total_of(r), closes_soon(r))
+                    r.release()
+                    out
+                }
+            }
+            assert refused
+            assert answer == Result<u64, Error>.Err(Error.Cancelled) || answer == Result<u64, Error>.Ok(1)
+        }
+    }
+}
+
+/// The line is full, and one actor keeps messaging itself. The others must get their turns anyway.
+test "threads: an actor that never rests doesn't hold up a full line" {
+    provide { std.tasks.PoolTasks } {
+        let gate = std.sync.Channel.new<u64>(1)
+        let ready = std.sync.Channel.new<u64>(1)
+        let tally = new_tally()
+        let hops_before = std.sync.Atomic.new<u64>(0)
+        pool(1, 1, { mut kind: u64, move msg: Relay =>
+            if kind == 1 {
+                let _ = ready.try_send(1)
+                let _ = try gate.recv()
+            }
+            if kind == 2 && read(tally.ticks) < LINE { add(hops_before) }
+            relay(tally, move msg)
+        }) { p =>
+            let blocker = p.start(1)
+            let _ = try blocker.send(Relay.Flood { to: [] })
+            let _ = try ready.recv()
+            for _ in 0..LINE {
+                let a = p.start(0)
+                let _ = try a.send(Relay.Tick)
+                a.release()
+            }
+            let restless = p.start(2)
+            let _ = try restless.send(Relay.Hop { hops: LINE, next: restless.share() })
+            restless.release()
+            blocker.release()
+            gate.close()
+        }
+        gate.release()
+        ready.release()
+        assert read(tally.hops) == LINE + 1
+        assert read(hops_before) < 10
+    }
+}
+
+/// Whoever gives up waiting for room must not leave anything behind in the inbox.
+test "threads: cancelled senders leave nothing in a full inbox" {
+    provide { std.tasks.PoolTasks } {
+        let gate = std.sync.Channel.new<u64>(1)
+        let ready = std.sync.Channel.new<u64>(1)
+        let (accepted, left) = pool(1, 1, { mut total: u64, move msg: CounterMsg =>
+            let _ = ready.try_send(1)
+            let _ = try gate.recv()
+            count(mut total, move msg)
+        }) { p =>
+            let r = p.start(0)
+            let _ = add_ones(r, 1)
+            let _ = try ready.recv()
+            let _ = add_ones(r, 1)
+            let accepted: u64 = 0
+            for _ in 0..100 {
+                let sent = scope {
+                    let here = std.tasks.scope_token()
+                    let sender = fork { try r.send(CounterMsg.Add(1)) }
+                    here.cancel()
+                    sender.join_ok()
+                }
+                if sent is .Ok(_) { accepted += 1 }
+            }
+            let left = match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.waiting.len() }, .Sink(_) => 0 }
+            gate.close()
+            r.release()
+            (accepted, left)
+        }
+        gate.release()
+        ready.release()
+        assert (accepted, left) == (0u64, 0u64)
+    }
+}
+
+/// The asker is outside the pool that is cancelled. It must be told, not left waiting.
+priv fn check_cancelled_for_outsiders() needs { std.tasks.Tasks } {
+    let hand = std.sync.Channel.new<Ref<CounterMsg>>(1)
+    let answer = scope {
+        let asker = fork {
+            match try hand.recv() {
+                .Ok(r) => {
+                    let answer = total_of(r)
+                    r.release()
+                    answer
+                },
+                .Err(_) => Result<u64, Error>.Ok(0),
+            }
+        }
+        scope {
+            let here = std.tasks.scope_token()
+            pool(1, 4, { mut total: u64, move msg: CounterMsg =>
+                here.cancel()
+                count(mut total, move msg)
+            }) { p =>
+                let r = p.start(0)
+                let _ = add_ones(r, 1)
+                match hand.try_send(move r) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+            }
+        }
+        asker.join_ok()
+    }
+    hand.close_drain { move r => r.release() }
+    assert answer == Result<u64, Error>.Ok(1) || answer == Result<u64, Error>.Err(Error.Declined) || answer == Result<u64, Error>.Err(Error.Stopped)
+}
+test "fibers: a cancelled pool answers those outside it" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_cancelled_for_outsiders() } }
+test "threads: a cancelled pool answers those outside it" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_cancelled_for_outsiders() } } }

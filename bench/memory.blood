@@ -1,0 +1,26 @@
+/// What a million actors in a pool cost. Build it, then compare the peak memory of three runs:
+/// `blood build bench.memory.main -o memory`, then `./memory`, `./memory idle` and `./memory used`.
+/// Read the peak with `/usr/bin/time -v` on Linux, `/usr/bin/time -l` on macOS.
+namespace bench.memory
+
+struct Add { n: u64 }
+
+impl pulse.Message for Add { fn decline(move _msg: Add) {} }
+
+fn sum(mut total: u64, move msg: Add) { total += msg.n }
+
+const ACTORS: u64 = 1_000_000
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } {
+    let mode = std.os.args()
+    provide { std.tasks.PoolTasks } {
+        pulse.pool(4, 8, sum) { pool =>
+            let actors: Vec<pulse.Ref<Add>> = []
+            let start = std.perf.now_ns()
+            if mode.len() > 0 { for _ in 0..ACTORS { actors.push(pool.start(0)) } }
+            if mode.len() > 0 { std.sys.Stdio.eprintln("${(std.perf.now_ns() - start) / ACTORS} ns to start each") }
+            if mode.len() > 0 && mode[0] == "used" { for i in 0..ACTORS { let _ = try actors[i].send(Add { n: 1 }) } }
+            for r in move actors { r.release() }
+        }
+    }
+}
