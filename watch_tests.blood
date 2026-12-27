@@ -302,8 +302,12 @@ test "threads: old news reaches a watcher whose last address is gone" {
         pool(1, 4, count) { counters =>
             let gone = counters.start(0)
             gone.stop()
-            let _ = total_of(gone)
-            while (try gone.send(CounterMsg.Add(1))).is_ok() {}
+            // It refuses messages a little before it has ended, so ask someone who watches it.
+            spies(1, 4) { p =>
+                let r = p.start([])
+                let _ = until(r, gone)
+                r.release()
+            }
             pool_with<SpyMsg, u64, ()>(1, 4, { mut _s, move msg, me =>
                 match move msg {
                     .On { other, note } => {
