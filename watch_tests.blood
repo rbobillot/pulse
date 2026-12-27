@@ -294,3 +294,69 @@ priv fn asked_while_cancelled(c: Ref<CounterMsg>, theirs: bool, go: std.sync.Lat
 }
 test "threads: the end of a cancelled actor is news too" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_news_of_cancelled(true) } } }
 test "threads: a cancelled watcher declines what it waited to say" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_news_of_cancelled(false) } } }
+
+test "threads: old news reaches a watcher whose last address is gone" {
+    provide { std.tasks.PoolTasks } {
+        let delivered = std.sync.Atomic.new<u64>(0)
+        let released = std.sync.Latch.new(1)
+        pool(1, 4, count) { counters =>
+            let gone = counters.start(0)
+            gone.stop()
+            let _ = total_of(gone)
+            while (try gone.send(CounterMsg.Add(1))).is_ok() {}
+            pool_with<SpyMsg, u64, ()>(1, 4, { mut _s, move msg, me =>
+                match move msg {
+                    .On { other, note } => {
+                        released.wait()
+                        me.watch(other, SpyMsg.News(note))
+                        other.release()
+                    },
+                    .News(_) => { let _ = delivered.fetch_add(1, std.sync.Ordering.SeqCst); () },
+                    .Until { other, reply } => { other.release(); reply.decline() },
+                    .Ended(reply) => reply.decline(),
+                    .Heard(reply) => reply.decline(),
+                }
+            }, { move _s => () }) { p =>
+                let r = p.start(0)
+                put(r, SpyMsg.On { other: gone.share(), note: 1 })
+                r.release()
+                released.count_down()
+            }
+            gone.release()
+        }
+        assert read(delivered) == 1
+    }
+}
+
+test "threads: an actor started in a cancelled pool counts as ended" {
+    provide { std.tasks.PoolTasks } {
+        spies(1, 4) { p =>
+            let spy = p.start([])
+            let hand = std.sync.Channel.new<Ref<CounterMsg>>(1)
+            let told = std.sync.Latch.new(1)
+            scope {
+                let watcher = fork {
+                    if (try hand.recv()) is .Ok(late) {
+                        let _ = until(spy, late)
+                        late.release()
+                    }
+                    told.count_down()
+                }
+                scope {
+                    let here = std.tasks.scope_token()
+                    pool(1, 4, count) { counters =>
+                        let early = counters.start(0)
+                        here.cancel()
+                        let _ = closes_soon(early)
+                        early.release()
+                        match hand.try_send(counters.start(0)) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+                        told.wait()
+                    }
+                }
+                watcher.join()
+            }
+            hand.close_drain { move r => r.release() }
+            spy.release()
+        }
+    }
+}

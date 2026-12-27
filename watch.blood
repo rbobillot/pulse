@@ -93,8 +93,10 @@ priv fn tell_watcher(move n: Notice) {
     let ticket = n.ticket
     n.hub.with { h =>
         let _ = h.busy.fetch_add(1, std.sync.Ordering.SeqCst)
-        h.tickets.with { mut all => all.push(ticket) }
-        let _ = h.ticketed.fetch_add(1, std.sync.Ordering.SeqCst)
+        h.tickets.with { mut all =>
+            all.push(ticket)
+            let _ = h.ticketed.fetch_add(1, std.sync.Ordering.SeqCst)
+        }
         call_worker(h)
     }
     drop_notice(move n)
@@ -121,8 +123,14 @@ pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
         .Sink { mailbox: _, end } => end.with_mutex { mut e => sign_up(mut e, mut notice) },
         .Door(d) => d.inbox.with_mutex { mut i => if !i.ended { add_notice(mut i, mut notice) } },
     }
-    // Too late to sign up: the news is there already.
-    match move notice { .Some(n) => tell_watcher(move n), .None => () }
+    // Too late to sign up. This actor is in its turn, so it will look in its inbox again before it ends.
+    match move notice {
+        .Some(n) => {
+            me.pool.line.with { l => deliver_one(l, me.turn.inbox.share(), n.ticket) }
+            drop_notice(move n)
+        },
+        .None => (),
+    }
 }
 
 priv fn sign_up(mut end: End, mut notice: Option<Notice>) {
@@ -141,8 +149,10 @@ priv fn tell_watchers(move notices: Vec<Notice>) { for n in move notices { tell_
 /// Moves the messages whose actors ended into the inboxes of their watchers.
 priv fn deliver<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(l: Line<M>, s: Seats<M, S>, h: Hub) {
     let tickets: Vec<Ticket> = []
-    h.tickets.with { mut all => std.mem.swap(mut all, mut tickets) }
-    let _ = h.ticketed.fetch_sub(tickets.len(), std.sync.Ordering.SeqCst)
+    h.tickets.with { mut all =>
+        std.mem.swap(mut all, mut tickets)
+        let _ = h.ticketed.fetch_sub(tickets.len(), std.sync.Ordering.SeqCst)
+    }
     for t in tickets {
         let to: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>> = s.shelves[t.seat % SHELVES].with { mut on =>
             match on.seats[t.seat / SHELVES].inbox { .Some(i) => .Some(i.share()), .None => .None }
@@ -185,6 +195,7 @@ priv fn need_aside<M: ?Discard + std.Portable + std.Storable + Message>(mut i: I
 }
 
 priv fn add_waiting<M: ?Discard + std.Portable + std.Storable + Message>(mut i: Inbox<M>, mut one: Option<std.sync.Shared<std.sync.WaitFlag>>) {
+    if one is .None { return }
     need_aside(mut i)
     if i.aside is .Some(a) {
         a.with_mutex { mut x => match move std.mem.replace(mut one, .None) { .Some(it) => x.waiting.push(move it), .None => () } }

@@ -341,8 +341,13 @@ pub fn Pool.start<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
         s.shelves[shelf].with { mut on => (shelf + SHELVES * take_seat(mut on, mut new), on.open) }
     }
     drop_seat(move new)
-    // The pool is ending. Its last actors take no messages, and neither does this one.
-    if !open { inbox.with_mutex { mut i => i.open = false } }
+    // The pool is ending. Its last actors take no messages, and neither does this one: it ended already.
+    if !open {
+        inbox.with_mutex { mut i =>
+            i.open = false
+            i.ended = true
+        }
+    }
     Ref<M> { to: .Door(Door<M> { inbox: move inbox, seat, line: p.line.share() }) }
 }
 
