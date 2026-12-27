@@ -67,10 +67,14 @@ rejected linear_not_consumed: a `linear` value must be consumed exactly once
 
 ## Add it to your project
 
+<!-- x-release-please-start-version -->
+
 ```sh
 blood new myapp && cd myapp   # or go to a project you have
-blood pkg add https://github.com/rbobillot/pulse --name=pulse --branch=main --caps=Scheduler
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.1.0 --caps=Scheduler
 ```
+
+<!-- x-release-please-end -->
 
 `--caps=Scheduler` lets pulse start tasks, which is what actors run on. Then [write an actor](docs/guide.md).
 

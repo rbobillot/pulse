@@ -35,3 +35,13 @@ Make the order certain in the test, with a channel the handler waits on. Repeat 
 ## Change a picture
 
 The SVG files in `docs/assets/` are written by hand. Update `<desc>` and the `alt` text with them, and look at the result: `rsvg-convert docs/assets/banner.svg -o /tmp/banner.png`.
+
+## Make a release
+
+Merge the pull request that release-please keeps open. Before that:
+
+1. Its version should match what changed: a break in the API needs a title with `!`.
+2. CI doesn't run on it, because a workflow opened it. It changes only version numbers and `CHANGELOG.md`, so look at `main` instead: it has to be green.
+3. If speed changed since the last release, measure again and update the README and `docs/assets/scaling.svg`.
+
+A page that names the current version needs the `x-release-please` marks around it, and its path in `.github/release-please-config.json`.

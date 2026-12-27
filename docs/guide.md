@@ -2,10 +2,14 @@
 
 This page builds the counter from [`examples/counter.blood`](../examples/counter.blood), one piece at a time. To follow along, make a project and add pulse to it:
 
+<!-- x-release-please-start-version -->
+
 ```sh
 blood new myapp && cd myapp
-blood pkg add https://github.com/rbobillot/pulse --name=pulse --branch=main --caps=Scheduler
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.1.0 --caps=Scheduler
 ```
+
+<!-- x-release-please-end -->
 
 The pieces go in its `main.blood`, below the `namespace` line and in place of the rest. `--caps=Scheduler` lets pulse start tasks: without it, the build fails inside `pulse.spawn`.
 

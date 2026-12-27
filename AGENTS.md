@@ -13,7 +13,9 @@ Small actors for Blood. The library is two files: `lib.blood`, and `pool.blood` 
 2. Blood is young: run `blood guide TOPIC` rather than guess (`blood guide list` names the topics).
 3. A bug fix starts with a test that fails without it.
 4. Write the simplest code that works. The README and docs describe only what is built.
-5. Code wins over the wiki. Fix the page you find wrong, by the rules of the [wiki-maintain skill](.claude/skills/wiki-maintain/SKILL.md).
+5. Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/). Pick the type by what changes for someone who uses pulse: `feat`, `fix` and `perf` make a release, `!` says that programs break. [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-releases) has examples.
+6. Work on a branch and open a pull request. Never push to `main`, and never change a version or `CHANGELOG.md` by hand: release-please does.
+7. Code wins over the wiki. Fix the page you find wrong, by the rules of the [wiki-maintain skill](.claude/skills/wiki-maintain/SKILL.md).
 
 ## Roles
 
