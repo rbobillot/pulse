@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/rbobillot/pulse/compare/v0.3.0...v0.4.0) (2026-12-27)
+
+
+### Features
+
+* an actor can send itself a message for later ([#18](https://github.com/rbobillot/pulse/issues/18)) ([2bf2164](https://github.com/rbobillot/pulse/commit/2bf2164de3ee5e2088d14bf6971eb0b386466eec)), refs [#9](https://github.com/rbobillot/pulse/issues/9)
+
 ## [0.3.0](https://github.com/rbobillot/pulse/compare/v0.2.0...v0.3.0) (2026-12-27)
 
 
