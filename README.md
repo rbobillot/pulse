@@ -106,18 +106,7 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 
 `room` is an ordinary handler, and you talk to it through the same `Ref`. The whole program is [`examples/rooms.blood`](examples/rooms.blood).
 
-**Actors can start actors.** With `pulse.pool_with`, a handler can start others, and a state can hold addresses. Here an actor gives half of its work to a new one:
-
-```blood
-/// Starts an actor for one half. It answers to this one.
-fn hand_over(from: u64, to: u64, me: pulse.Me<Msg, State>) {
-    let child = me.start(new())
-    let _ = try child.send(Msg.Sum { from, to, asker: Asker.Parent(me.address()) })
-    child.release()
-}
-```
-
-The whole program is [`examples/split.blood`](examples/split.blood). [Patterns](docs/patterns.md#actors-that-start-actors) shows how, and how to mix several types of actors.
+**Actors can start actors**, and keep their addresses, with `pulse.pool_with`. In [`examples/split.blood`](examples/split.blood), one shares out a sum among others it starts. [Patterns](docs/patterns.md#actors-that-start-actors) shows how, and how to mix several types of actors.
 
 ## Fast
 

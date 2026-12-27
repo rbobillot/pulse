@@ -48,7 +48,7 @@ fn count(mut total: u64, move msg: Msg) needs { std.sys.Stdio } {
 }
 ```
 
-- The state can be any type that Blood can move to another task and drop, such as a number, a struct or a `Map`. To keep a `Ref` or a `Reply` in it, use [`pulse.pool_with`](patterns.md#actors-that-start-actors).
+- The state can be any type that Blood can move to another task and drop, such as a number, a struct or a `Map`. It can't hold a `Ref` or a `Reply`, except with [`pulse.pool_with`](patterns.md#actors-that-start-actors).
 - List the services the handler uses in `needs`. A service of your own must be a `shareable service`, because the handler runs on another task.
 - You can't lose a `Reply`. Answer it, decline it or pass it on in another message, or the program doesn't compile.
 

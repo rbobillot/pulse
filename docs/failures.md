@@ -72,6 +72,6 @@ These wait forever:
 - two actors that ask each other;
 - an actor that sends to itself while its mailbox is full;
 - an `ask` whose `Reply` travels on in messages, or stays in a state, and is never answered. If an actor of a pool asks, the pool never ends;
-- a [pool](patterns.md#thousands-of-actors) where every worker runs a handler that waits for another actor of that pool, in `ask` or in `send` to a full mailbox. With one worker, a single such handler is enough.
+- a [pool](patterns.md#thousands-of-actors) where every worker runs a handler that waits for another actor of that pool, in `ask` or in `send` to a full mailbox. With one worker, a single such handler is enough. Many actors that answer the same one need a mailbox with room for all their answers.
 
 Let messages flow in one direction, and answer with `Reply` instead of sending back. Where you can't be sure, ask with a limit: `r.ask_timeout(std.time.millis(50), { move reply => ... })`. It ends the wait of the one who asks, not the work of the actor. The limit isn't exact: while the mailbox is full, it runs over by about 6%, and more below 10 ms. Tasks waiting in `send` also get the free places first, so with a mailbox that is always full, a short limit often fails.

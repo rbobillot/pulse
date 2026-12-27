@@ -40,13 +40,16 @@ fn lobby(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Sa
 /// When the lobby ends, it lets go of its rooms, and they end too.
 fn close(move open: Vec<Open>) { for r in move open { r.at.release() } }
 
+/// The question goes through the lobby, and the room answers.
+fn posts_in(desk: pulse.Ref<Say>, name: str) -> u64 fails { pulse.Error } {
+    desk.ask({ move reply => Say { name: name.clone(), what: RoomMsg.Count(reply) } })?
+}
+
 fn chat(desk: pulse.Ref<Say>) -> (u64, u64) fails { pulse.Error } {
     desk.send(Say { name: "blood", what: RoomMsg.Post("hello") })?
     desk.send(Say { name: "pulse", what: RoomMsg.Post("hello") })?
     desk.send(Say { name: "blood", what: RoomMsg.Post("hello again") })?
-    let blood = desk.ask({ move reply => Say { name: "blood", what: RoomMsg.Count(reply) } })?
-    let pulse_ = desk.ask({ move reply => Say { name: "pulse", what: RoomMsg.Count(reply) } })?
-    (blood, pulse_)
+    (posts_in(desk, "blood")?, posts_in(desk, "pulse")?)
 }
 
 pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
