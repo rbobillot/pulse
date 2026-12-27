@@ -32,10 +32,10 @@ checked: f43d78e
 |---|---|---|
 | Unused actor, PC and Mac | 184 and 205 bytes | 168 and 189 bytes |
 | Actor after one message, PC and Mac | 250 and 268 bytes | 234 and 252 bytes |
-| A message on the PC, with 1, 2 and 4 workers | 78, 237 and 84 ns | 91, 193 and 85 ns |
+| A message on the PC, with 1, 2 and 4 workers | 79, 233 and 87 ns | 91, 195 and 89 ns |
 | A message on the Mac, with 2 and 4 workers | 271 and 131 ns | 258 and 119 ns |
 
-These are medians. With one worker the best runs were level on the PC, and the Mac was too noisy to tell.
+These are medians. One worker got slower on the PC, in its best runs too: 63 → 75 ns. The Mac was too noisy to tell. We accept that, as a pool with one worker is rare, and two workers gained more.
 
 **What the reviews found.** Two reviews of the finished code, by another model and by the `safety` role, found three faults that our tests missed. Each has a test now, which failed first.
 

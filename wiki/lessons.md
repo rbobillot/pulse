@@ -21,3 +21,4 @@ checked: 52f8fba
 - **Search for a bug by its error, not by your own words for it.** "fork in a loop" found nothing. `UseUninit`, from the message, led to the report and its fix.
 - **Keep the end of a benchmark out of the timing.** Asking 10,000 actors for their totals, one by one, took longer than the load itself.
 - **When something new can reach an actor, check every place that assumed nobody could.** An ending actor left its inbox open for a moment, which was safe for as long as only addresses led to it. News of other actors made it a crash. A test with random timing found it, and reading had not.
+- **Look for your own leftovers before you measure.** A test we had broken on purpose still ran after its time was up, and kept two cores busy for twenty minutes of benchmarks.
