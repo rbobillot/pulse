@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="pulse: small actors for Blood" width="100%">
+  <img src="docs/assets/banner.svg" alt="pulse: fast, lightweight actors for Blood" width="100%">
 </p>
 
 <p align="center">

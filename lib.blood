@@ -1,4 +1,4 @@
-/// Small actors for Blood: private state, a mailbox, and one message at a time.
+/// Fast, lightweight actors for Blood: private state, a mailbox, and one message at a time.
 ///
 /// [[spawn]] starts an actor from its state and the function that handles its messages. Talk to it
 /// through its [[Ref]]. An actor lives inside the `spawn` call that started it, so it never
