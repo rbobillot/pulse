@@ -15,3 +15,5 @@ checked: 58cb141
 - **Test the theory about what is slow.** The channel made for each question looked like the cost of `ask`. Replacing it changed little: the time went to threads falling asleep. A few tiny programs, each with one difference, showed it in a minute.
 - **When you replace code, list what the old code guaranteed.** The faster `ask` lost one `cancelled_or`, and a cancelled caller was told `Declined` again. All 19 tests passed. The reviewer found it by reading the old version.
 - **Benchmark as a user would.** Our first program showed 14 ns for `send`. The one in the repository shows about 50, so that is the number we give.
+- **A first prototype measures its author, not the design.** The scheduled one looked up to thirty times slower than pinned. Most of that was a queue too big for Blood's fast path. Time each piece alone before you drop an idea.
+- **Keep the end of a benchmark out of the timing.** Asking 10,000 actors for their totals, one by one, took longer than the load itself.

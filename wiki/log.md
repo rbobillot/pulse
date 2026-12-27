@@ -33,4 +33,8 @@ Askers watch for the answer before they sleep ([decision 6](decisions/0006-answe
 
 ## [2026-12-27] mac | Tests and benchmarks pass on a Mac mini M4
 
-The numbers are in [decision 6](decisions/0006-answers-without-sleeping.md) and [many-actors.md](many-actors.md).
+The numbers are in [decision 6](decisions/0006-answers-without-sleeping.md).
+
+## [2026-12-27] study | Many actors on a few threads
+
+Two designs, measured on two machines. Scheduled won ([decision 7](decisions/0007-many-actors-are-scheduled.md)).

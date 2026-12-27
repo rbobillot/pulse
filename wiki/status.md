@@ -22,4 +22,4 @@ Updated 2026-12-27. Nothing is published: no remote and no tag. The license is M
 - Where to publish, and whether to offer it to Blood as `pkg/actor`: Blood asks for plain package names.
 - A docs site, planned for later with hemadoc.
 
-**Next:** many actors on few threads. The study and the open choice are in [many-actors.md](many-actors.md).
+**Next:** many actors on few threads. The design is chosen in [decision 7](decisions/0007-many-actors-are-scheduled.md). Its public functions aren't.
