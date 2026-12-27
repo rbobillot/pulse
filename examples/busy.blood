@@ -40,6 +40,7 @@ fn ask_secret(r: pulse.Ref<Msg>) -> str {
         .Ok(n) => "the answer is $n",
         .Err(.Declined) => "it said no",
         .Err(.Stopped) => "it had stopped",
+        .Err(.TimedOut) => "no answer in time",
         .Err(.Cancelled) => "we were cancelled",
     }
 }

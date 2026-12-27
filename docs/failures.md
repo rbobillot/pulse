@@ -1,14 +1,15 @@
 # When things fail
 
-## The three errors
+## The four errors
 
 | `pulse.Error` | Meaning | Was the message handled? |
 |---|---|---|
 | `Stopped` | The actor had already stopped | No |
 | `Declined` | The actor said no, or it was cancelled before it got to the question | The handler may have seen it |
 | `Cancelled` | Your own task was cancelled | Unknown: the actor may still handle it |
+| `TimedOut` | `ask_timeout` gave up waiting | Unknown: the actor may still handle it, and its answer is dropped |
 
-`send` fails with `Stopped` or `Cancelled`, `ask` with any of them:
+`send` fails with `Stopped` or `Cancelled`. `ask` can also fail with `Declined`, and `ask_timeout` with any of them:
 
 ```blood
 fn ask_secret(r: pulse.Ref<Msg>) -> str {
@@ -16,6 +17,7 @@ fn ask_secret(r: pulse.Ref<Msg>) -> str {
         .Ok(n) => "the answer is $n",
         .Err(.Declined) => "it said no",
         .Err(.Stopped) => "it had stopped",
+        .Err(.TimedOut) => "no answer in time",
         .Err(.Cancelled) => "we were cancelled",
     }
 }
@@ -70,4 +72,4 @@ These wait forever:
 - an actor that sends to itself while its mailbox is full;
 - an `ask` whose `Reply` the handler keeps and never answers.
 
-`ask` has no timeout, so nothing ends the wait for you. Let messages flow in one direction, and answer with `Reply` instead of sending back.
+Let messages flow in one direction, and answer with `Reply` instead of sending back. Where you can't be sure, ask with a limit: `r.ask_timeout(std.time.millis(50), { move reply => ... })`. It ends the wait of the one who asks, not the work of the actor. The limit isn't exact: while the mailbox is full, it runs over by about 6%, and more below 10 ms. Tasks waiting in `send` also get the free places first, so with a mailbox that is always full, a short limit often fails.

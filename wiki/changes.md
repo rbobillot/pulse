@@ -1,7 +1,7 @@
 ---
 kind: guide
 description: Recipes. For each common kind of change, what must change with it and what proves it.
-paths: [lib.blood, examples, docs, scripts/gate]
+paths: [lib.blood, examples, docs, scripts/gate, bench]
 checked: 58cb141
 ---
 
@@ -18,7 +18,11 @@ Every recipe starts with a failing test and ends with `scripts/gate`.
 
 ## Add an error
 
-Add the variant to `Error` in `lib.blood`, then the table in [When things fail](../docs/failures.md#the-three-errors). `ask_secret` in `examples/busy.blood` matches every variant, so the build shows you that one.
+Add the variant to `Error` in `lib.blood`, then the table in [When things fail](../docs/failures.md#the-four-errors). `ask_secret` in `examples/busy.blood` matches every variant, so the build shows you that one.
+
+## Make something faster
+
+Measure before and after with `bench/speed.blood`, as the [performance role](../.agents/roles/performance.md) says. Put what you tried in a decision page, failures included.
 
 ## Change an example
 

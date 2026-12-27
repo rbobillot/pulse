@@ -78,7 +78,8 @@ Then run `blood pkg lock`. Actors run on tasks, so `caps` must allow `.Scheduler
 | **No runaway queues** | Mailboxes have a fixed size, and a full one makes senders wait |
 | **No strays** | An actor ends with the block that started it, after finishing its queue |
 | **Real work in handlers** | They can print, read files and use other services |
-| **Failures with a reason** | `Stopped`, `Declined` or `Cancelled`, and [what each one means](docs/failures.md) |
+| **Quick answers** | Asking and getting the answer takes about 0.3 µs, sending about 0.05 ([measured](wiki/decisions/0006-answers-without-sleeping.md)) |
+| **Failures with a reason** | `Stopped`, `Declined`, `Cancelled` or `TimedOut`, and [what each one means](docs/failures.md) |
 
 ## Docs
 
@@ -96,7 +97,6 @@ Each Blood example in them comes from [`examples/`](examples), which the tests r
 - **A crash ends the whole program.** A trap, such as a division by zero, isn't contained to one actor, so there is no supervision.
 - **A waiting actor holds a thread.** Tests run 64 at once. For more, [keep many states in one actor](docs/patterns.md#many-small-states).
 - **Your own `fork` can't use a `Ref` directly.** [Pass it through a channel](docs/patterns.md#several-tasks-one-actor).
-- **`ask` has no timeout.**
 
 ## Contributing
 

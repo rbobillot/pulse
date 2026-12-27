@@ -26,6 +26,7 @@ It needs `std.tasks.Tasks`.
 | `r.send(msg)` | Queues `msg`, and waits while the mailbox is full. Declines `msg` if it can't be queued | `Stopped`, `Cancelled` |
 | `r.try_send(msg)` | Queues `msg` if there is room now | Returns `.Err(.Full { item })` or `.Err(.Closed { item })` with the message |
 | `r.ask({ move reply => ... })` | Queues the question the block builds, and waits for the answer | `Stopped`, `Declined`, `Cancelled` |
+| `r.ask_timeout(timeout, { move reply => ... })` | The same, but gives up after about `timeout`, a `std.time.Duration` | The same, and `TimedOut` |
 | `r.stop()` | No new messages. The actor handles the queued ones, then ends | |
 | `r.share()` | Another address for the same actor | |
 | `r.release()` | Gives up an address you got from `share` | |
@@ -43,4 +44,4 @@ A `Reply` must be used exactly once. The compiler checks it.
 
 ## `pulse.Error`
 
-`Stopped`, `Declined` or `Cancelled`. [When things fail](failures.md#the-three-errors) explains each one.
+`Stopped`, `Declined`, `Cancelled` or `TimedOut`. [When things fail](failures.md#the-four-errors) explains each one.

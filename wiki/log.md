@@ -22,3 +22,11 @@ Services work, and the trait and its `stopped` hook are gone ([decision 1](decis
 A cancelled actor kept accepting messages, and a cancelled caller was told `Declined` ([decision 5](decisions/0005-cancellation.md)).
 
 ## [2026-12-27] docs | Examples, docs, wiki and gate
+
+## [2026-12-27] speed | `ask` is about five times faster, and can time out
+
+Askers watch for the answer before they sleep ([decision 6](decisions/0006-answers-without-sleeping.md)). An outside review found no lost wakeup, and two loose ends in the timeout, now fixed or documented. Then the new `reviewer` and `safety` roles found that a cancelled caller was told `Declined` again, and that the first fix was wrong under fibers.
+
+## [2026-12-27] tests | Fiber tests take a seed
+
+## [2026-12-27] agents | Six roles in `.agents/roles/`

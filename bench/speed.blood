@@ -1,0 +1,55 @@
+/// Nanoseconds per operation, three runs each. Numbers and what they led to are in
+/// wiki/decisions/0006-answers-without-sleeping.md.
+namespace bench.speed
+
+enum Msg { Add(u64), Total(pulse.Reply<u64>) }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Add(_) => (),
+            .Total(reply) => reply.decline(),
+        }
+    }
+}
+
+fn count(mut total: u64, move msg: Msg) {
+    match move msg {
+        .Add(n) => total += n,
+        .Total(reply) => reply.send(total),
+    }
+}
+
+fn total(r: pulse.Ref<Msg>) -> u64 { (try r.ask({ move reply => Msg.Total(reply) })).ok() ?? 0 }
+
+fn send_many(n: u64, capacity: u64) -> u64 needs { std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    let seen = pulse.spawn(0, capacity, count) { r =>
+        for _ in 0..n { let _ = try r.send(Msg.Add(1)) }
+        total(r)
+    }
+    assert seen == n
+    (std.perf.now_ns() - start) / n
+}
+
+fn ask_many(n: u64) -> u64 needs { std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    pulse.spawn(0, 8, count) { r => for _ in 0..n { let _ = total(r) } }
+    (std.perf.now_ns() - start) / n
+}
+
+fn spawn_many(n: u64) -> u64 needs { std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    for _ in 0..n { pulse.spawn(0, 8, count) { r => let _ = try r.send(Msg.Add(1)); () } }
+    (std.perf.now_ns() - start) / n
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..3 {
+            let small = send_many(1_000_000, 8)
+            let large = send_many(1_000_000, 1024)
+            std.sys.Stdio.eprintln("send $small (mailbox 8) $large (mailbox 1024), ask ${ask_many(300_000)}, spawn ${spawn_many(5_000)}")
+        }
+    }
+}

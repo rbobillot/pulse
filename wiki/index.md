@@ -18,6 +18,7 @@ Notes for whoever works on pulse, people or agents. Read this page, then the one
 | Change something and know what goes with it | [changes.md](changes.md) |
 | Understand how `spawn` works, or touch `lib.blood` | [design.md](design.md) |
 | Know which Blood limits shape the code | [blood-issues.md](blood-issues.md) |
+| Work on running thousands of actors | [many-actors.md](many-actors.md) |
 | Avoid a mistake we already made | [lessons.md](lessons.md) |
 | See what happened and when | [log.md](log.md) |
 | Write in this wiki | the [wiki-maintain skill](../.agents/skills/wiki-maintain/SKILL.md) |
@@ -31,3 +32,4 @@ Notes for whoever works on pulse, people or agents. Read this page, then the one
 | [0003](decisions/0003-replies-are-linear.md) | A `Reply` can't be dropped, so messages know how to decline |
 | [0004](decisions/0004-bounded-mailboxes.md) | Every mailbox has a fixed size |
 | [0005](decisions/0005-cancellation.md) | A cancelled actor closes its own mailbox |
+| [0006](decisions/0006-answers-without-sleeping.md) | An asker watches for its answer before it sleeps |

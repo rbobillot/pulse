@@ -18,4 +18,6 @@ All reproduced with Blood 0.0.25 on Linux x86-64, except where noted.
 | A block can't pass on its failures through a function that needs `Tasks` | A function with `body: .. fails E` works. Add `needs { std.tasks.Tasks }` and it's refused with `undeclared_failure` | The conversation goes in its own function, called with `try` |
 | A function can't call itself from inside a `spawn` block | A recursive function that nests `spawn`: refused. With 0.0.21 the code was `bad_callback` | Nothing: write it another way |
 | A waiting task holds a thread, so about 253 can wait at once ([#1881](https://github.com/anomalyco/blood/issues/1881)). Reported there, not reproduced here | Start 1,000 tasks that wait on a channel | [Many states in one actor](../docs/patterns.md#many-small-states) |
+| `scope_cancelled()` stays false under `Tasks.Deterministic`, though a cancelled wait does end | In `wait_answer`, always use `cancelled_or`: `a cancelled ask says Cancelled, not TimedOut` fails | Test cancellation on threads. `ask` without a limit doesn't rely on it |
+| Channels have no send with a time limit | `blood map std.sync` | `ask_timeout` tries again until time is up |
 | Blood commands started together fail with `superseded by a newer owner` | `blood lint` and `blood test` at once | `scripts/gate` runs one at a time |

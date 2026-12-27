@@ -1,0 +1,5 @@
+/// How fast is pulse? Build it optimized: `blood build bench.speed.main -o /tmp/speed && /tmp/speed`.
+Package {
+    name: "bench"
+    deps: [Dep { name: "pulse", source: .Path { path: ".." } }]
+}

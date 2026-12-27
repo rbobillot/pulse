@@ -135,6 +135,33 @@ priv fn check_forks() needs { std.tasks.Tasks } {
     assert total == Result<u64, Error>.Ok(100)
 }
 
+/// How the actor behaves in the timeout tests: it stays busy until `gate` closes.
+priv fn count_after(gate: std.sync.Channel<u64>, mut total: u64, move msg: CounterMsg) {
+    let _ = try gate.recv()
+    count(mut total, move msg)
+}
+
+priv fn total_within(r: Ref<CounterMsg>, ms: i64) -> Result<u64, Error> {
+    try r.ask_timeout(std.time.millis(ms), { move reply => CounterMsg.Total(reply) })
+}
+
+/// The first question is queued and answered too late; the second one never gets into the mailbox.
+/// Neither late answer may confuse the question asked afterwards.
+priv fn check_timeout() needs { std.tasks.Tasks } {
+    let gate = std.sync.Channel.new<u64>(1)
+    let (late, full, after) = spawn(7, 1, { mut total, move msg => count_after(gate, mut total, move msg) }) { r =>
+        let late = total_within(r, 5)
+        let _ = add_ones(r, 1)
+        let full = total_within(r, 5)
+        gate.close()
+        (late, full, total_within(r, 10_000))
+    }
+    gate.release()
+    assert late == Result<u64, Error>.Err(Error.TimedOut)
+    assert full == Result<u64, Error>.Err(Error.TimedOut)
+    assert after == Result<u64, Error>.Ok(8)
+}
+
 /// Starts an actor, then waits at `gate` until every other actor is running too.
 priv fn one_of_many(gate: std.sync.Barrier) -> u64 needs { std.tasks.Tasks } {
     spawn(0, 1, count) { r =>
@@ -152,13 +179,14 @@ priv fn check_many() needs { std.tasks.Tasks } {
     assert sum == 64
 }
 
-test "fibers: messages all arrive through a tiny mailbox" { provide { std.tasks.Tasks.Deterministic } { check_sum() } }
-test "fibers: a declined question says so" { provide { std.tasks.Tasks.Deterministic } { check_decline() } }
-test "fibers: a stopped actor refuses new messages" { provide { std.tasks.Tasks.Deterministic } { check_stop() } }
-test "fibers: an actor finishes its queue and can message another" { provide { std.tasks.Tasks.Deterministic } { check_pipeline() } }
-test "fibers: a handler can use a service" { provide { std.tasks.Tasks.Deterministic, Prices.Triple } { check_service() } }
-test "fibers: two tasks can talk to one actor" { provide { std.tasks.Tasks.Deterministic } { check_forks() } }
-test "fibers: 64 actors live at once" { provide { std.tasks.Tasks.Deterministic } { check_many() } }
+test "fibers: messages all arrive through a tiny mailbox" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_sum() } }
+test "fibers: a declined question says so" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_decline() } }
+test "fibers: a stopped actor refuses new messages" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_stop() } }
+test "fibers: an actor finishes its queue and can message another" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_pipeline() } }
+test "fibers: a handler can use a service" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic, Prices.Triple } { check_service() } }
+test "fibers: two tasks can talk to one actor" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_forks() } }
+test "fibers: a question can time out" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_timeout() } }
+test "fibers: 64 actors live at once" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_many() } }
 
 test "threads: messages all arrive through a tiny mailbox" { provide { std.tasks.PoolTasks } { check_sum() } }
 test "threads: a declined question says so" { provide { std.tasks.PoolTasks } { check_decline() } }
@@ -166,6 +194,7 @@ test "threads: a stopped actor refuses new messages" { provide { std.tasks.PoolT
 test "threads: an actor finishes its queue and can message another" { provide { std.tasks.PoolTasks } { check_pipeline() } }
 test "threads: a handler can use a service" { provide { std.tasks.PoolTasks, Prices.Triple } { check_service() } }
 test "threads: two tasks can talk to one actor" { provide { std.tasks.PoolTasks } { check_forks() } }
+test "threads: a question can time out" { provide { std.tasks.PoolTasks } { check_timeout() } }
 test "threads: 64 actors live at once" { provide { std.tasks.PoolTasks } { check_many() } }
 
 test "threads: a cancelled actor closes its mailbox instead of losing messages" {
@@ -211,5 +240,42 @@ test "threads: an actor started in a cancelled task doesn't hang" {
             spawn(0, 4, count) { r => total_of(r) }
         }
         assert answer == Result<u64, Error>.Err(Error.Cancelled) || answer == Result<u64, Error>.Ok(0)
+    }
+}
+
+
+/// The handler cancels the caller, then declines.
+test "threads: a cancelled caller never hears Declined" {
+    provide { std.tasks.PoolTasks } {
+        let declined: u64 = 0
+        for _ in 0..200 {
+            let answer: Result<u64, Error> = scope {
+                let here = std.tasks.scope_token()
+                spawn(0, 4, { mut total: u64, move msg: CounterMsg =>
+                    here.cancel()
+                    count(mut total, move msg)
+                }) { r => try r.ask({ move reply => CounterMsg.Refuse(reply) }) }
+            }
+            if answer == Result<u64, Error>.Err(Error.Declined) { declined += 1 }
+        }
+        assert declined == 0
+    }
+}
+
+/// The asker is asleep when the cancellation comes. Under fibers, `scope_cancelled` never says so.
+test "fibers: a cancelled ask says Cancelled, not TimedOut" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let answer = scope {
+            let here = std.tasks.scope_token()
+            spawn(0, 4, { mut total: u64, move msg: CounterMsg =>
+                let pause = std.sync.WaitFlag.new()
+                let _ = pause.wait_timeout(1_000_000)
+                here.cancel()
+                let _ = pause.wait_timeout(1_000_000)
+                count(mut total, move msg)
+            }) { r => total_of(r) }
+        }
+        assert answer == Result<u64, Error>.Err(Error.Cancelled)
     }
 }

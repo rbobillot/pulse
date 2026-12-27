@@ -12,3 +12,6 @@ checked: 58cb141
 - **Undo the fix to test the test.** That is how the race above showed up: a test failed for a fix it had nothing to do with.
 - **Write the Blood version next to a claim.** Blood went from 0.0.21 to 0.0.25 during the first day, and one of the limits we had met was gone.
 - **Ask for a review from someone who didn't write it.** It found two bugs that ten passing tests and the race checker had missed.
+- **Test the theory about what is slow.** The channel made for each question looked like the cost of `ask`. Replacing it changed little: the time went to threads falling asleep. A few tiny programs, each with one difference, showed it in a minute.
+- **When you replace code, list what the old code guaranteed.** The faster `ask` lost one `cancelled_or`, and a cancelled caller was told `Declined` again. All 19 tests passed. The reviewer found it by reading the old version.
+- **Benchmark as a user would.** Our first program showed 14 ns for `send`. The one in the repository shows about 50, so that is the number we give.
