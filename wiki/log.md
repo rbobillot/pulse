@@ -1,0 +1,24 @@
+---
+kind: state
+description: What happened, oldest first, one or two lines each.
+paths: []
+checked: 58cb141
+---
+
+# Log
+
+Newest last. Entries are never changed.
+
+## [2026-12-27] create | First version, with an `Actor` trait
+
+Handlers could not use services, because Blood's trait methods can't declare `needs`.
+
+## [2026-12-27] redesign | Handlers became functions
+
+Services work, and the trait and its `stopped` hook are gone ([decision 1](decisions/0001-handler-function.md)).
+
+## [2026-12-27] fix | Two cancellation bugs, found by an outside review
+
+A cancelled actor kept accepting messages, and a cancelled caller was told `Declined` ([decision 5](decisions/0005-cancellation.md)).
+
+## [2026-12-27] docs | Examples, docs, wiki and gate

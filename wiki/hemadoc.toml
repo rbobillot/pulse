@@ -1,0 +1,2 @@
+# Notes and docs, checked together. pulse has no site yet.
+include = ["wiki/**", ".agents/**", "AGENTS.md", "README.md", "docs/**"]
