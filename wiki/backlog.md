@@ -15,3 +15,4 @@ checked: 52f8fba
 - **Supervision.** Blocked until Blood can contain a trap ([blood-issues.md](blood-issues.md)).
 - **Pass on failures from the `spawn` block**, so that `r.send(..)?` works there. Blocked by Blood: see [blood-issues.md](blood-issues.md).
 - **`unwatch`.** Without it, a long-lived actor collects entries of watchers that ended ([decision 10](decisions/0010-news-of-actors-that-ended.md)). It could also drop those by itself.
+- **An actor that watches tens of thousands.** Each end looks through all its watches, so the cost grows with the square.

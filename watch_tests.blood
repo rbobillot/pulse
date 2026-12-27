@@ -360,3 +360,31 @@ test "threads: an actor started in a cancelled pool counts as ended" {
         }
     }
 }
+
+/// The watcher loses its last address just as its news arrives, and other actors start meanwhile. If the
+/// news revived it, its seat would be freed twice, and two actors would share one.
+test "threads: news doesn't revive an actor that is ending" {
+    provide { std.tasks.PoolTasks } {
+        let strays: u64 = pool(2, 4, count) { counters =>
+            spies(4, 4) { p =>
+                let strays: u64 = 0
+                for _ in 0..20_000 {
+                    let c = counters.start(0)
+                    let r = p.start([])
+                    put(r, SpyMsg.On { other: c.share(), note: 0 })
+                    let _ = heard(r)
+                    c.release()
+                    r.release()
+                    let one = p.start([])
+                    let two = p.start([])
+                    put(one, SpyMsg.News(1))
+                    if heard(one).len() != 1 || heard(two).len() != 0 { strays += 1 }
+                    one.release()
+                    two.release()
+                }
+                strays
+            }
+        }
+        assert strays == 0
+    }
+}

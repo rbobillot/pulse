@@ -22,6 +22,7 @@ checked: f43d78e
 **Accepted.**
 
 - There is no `unwatch`. Entries of watchers that ended stay with a long-lived actor until it ends, 24 bytes each.
+- An actor that watches very many others looks through all its watches for each one that ends. With 80,000 a whole test took 6.6 s.
 - News of two actors can come in either order, as two workers can each bring one.
 - A sleeping worker can't miss a ticket, because it checks `ticketed` once more after it says it's `asleep`. No test shows it: the gap is a few nanoseconds.
 
@@ -36,7 +37,9 @@ checked: f43d78e
 
 These are medians. With one worker the best runs were level on the PC, and the Mac was too noisy to tell.
 
-**What the review found.** An attack on the finished code by another model found two faults that our tests missed. Each has a test now, which failed first.
+**What the reviews found.** Two reviews of the finished code, by another model and by the `safety` role, found three faults that our tests missed. Each has a test now, which failed first.
+
+- News could revive an actor that had just decided to end. Its seat was then freed twice, and the program aborted, in 2 of 8 runs of 5,000 rounds. Until now nobody could reach an actor without addresses, so its inbox stayed open for that moment. Now it closes under the same lock.
 
 - News of an actor that had already ended was lost if the watcher had no address left. It went through a ticket, and the watcher ended before that arrived. Now `me.watch` puts it in the inbox itself.
 - An actor started in a pool that was already cancelled never counted as ended, so whoever watched it could wait for ever.

@@ -510,7 +510,10 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
         let (left, last) = me.turn.inbox.with_mutex { mut i =>
             let left = i.items.len() > 0
             i.queued = left
-            (left, !left && (!i.open || i.addresses == 0))
+            let last = !left && (!i.open || i.addresses == 0)
+            // Nobody has its address any more, but news could still come and give it another turn.
+            if last { i.open = false }
+            (left, last)
         }
         if last { vacate<M, S>(s, shelf, at, release) }
         // Stay with this actor only while no other one waits.

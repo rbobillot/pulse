@@ -219,6 +219,7 @@ Let messages between pools go one way, from the inner pool to the outer one. The
 - If the other one had already ended, the message comes at once.
 - It comes after everything the other one sent you, and gets in even when your mailbox is full.
 - Watching keeps nobody alive. An actor whose last address is released ends, and gets no more news. To wait for some, keep `me.address()` in your state, and let go of it later.
+- Don't put `other`'s address in `msg`: the message waits with it, so `other` can't end by losing its last one. Use a name or a number.
 
 The whole program is [`examples/desk.blood`](../examples/desk.blood).
 

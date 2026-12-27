@@ -79,6 +79,7 @@ For the pool:
 | Only a turn ends an actor that has one | Its handler may still give out an address | `an actor can always give its own address` |
 | An actor started while the pool ends refuses messages | Nobody may be left to handle them | `a closed pool starts closed actors` |
 | A watch is delivered or declined, once | Someone may wait for the `Reply` in it | `a watcher that ends declines what it waited to say`, `news always finds room` |
+| An actor closes its inbox under the lock where it decides to end | News could revive it, and its seat would be freed twice | `news doesn't revive an actor that is ending` |
 | Old news needs no ticket | The watcher could end before the ticket arrives | `old news reaches a watcher whose last address is gone` |
 | An actor started in a closed pool has ended | Its watcher would wait for ever | `an actor started in a cancelled pool counts as ended` |
 | The number of a watch is never used again | The next actor in the seat would get its news | `news is only for the one who watched` |

@@ -20,3 +20,4 @@ checked: 52f8fba
 - **Install it the way a user does, after every change.** Installing had worked once. Then four symbolic links came in for the agent roles, and Blood refuses a package that contains one. All checks passed, because the examples use the package next to them. Somebody who followed the README found it in a minute.
 - **Search for a bug by its error, not by your own words for it.** "fork in a loop" found nothing. `UseUninit`, from the message, led to the report and its fix.
 - **Keep the end of a benchmark out of the timing.** Asking 10,000 actors for their totals, one by one, took longer than the load itself.
+- **When something new can reach an actor, check every place that assumed nobody could.** An ending actor left its inbox open for a moment, which was safe for as long as only addresses led to it. News of other actors made it a crash. A test with random timing found it, and reading had not.

@@ -107,7 +107,8 @@ priv fn tell_watcher(move n: Notice) {
 /// actors can come in either order.
 ///
 /// Watching keeps neither actor alive: one that nobody has an address of still ends. An actor that wants
-/// to hear the news anyway keeps [[Me.address]] in its state.
+/// to hear the news anyway keeps [[Me.address]] in its state. But an address of `other` inside `msg` does
+/// keep `other` alive, until it's told to stop.
 pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable, N: ?Discard + std.Portable + std.Storable + Message>(
     me: Me<M, S>,
     other: Ref<N>,
