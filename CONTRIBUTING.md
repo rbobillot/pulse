@@ -17,9 +17,11 @@ The gate also checks the links and snippets in the docs when it finds [hemadoc](
 
 | Path | What it is |
 |---|---|
-| `lib.blood` | The whole library |
-| `lib_tests.blood` | Its tests, on fibers and on real threads |
+| `lib.blood` | One actor: `spawn`, `Ref`, `Reply`, `Error` |
+| `pool.blood` | Thousands of actors on a few workers |
+| `lib_tests.blood`, `pool_tests.blood` | Their tests, on fibers and on real threads |
 | `examples/` | Small programs. The docs quote them |
+| `bench/` | What the published numbers come from |
 | `docs/` | For people who use pulse |
 | [`wiki/`](wiki/index.md) | For people who change it: the design, the reasons, what is next |
 

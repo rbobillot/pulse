@@ -3,6 +3,7 @@
 /// Read the peak with `/usr/bin/time -v` on Linux, `/usr/bin/time -l` on macOS.
 namespace bench.memory
 
+@derive(Copy)
 struct Add { n: u64 }
 
 impl pulse.Message for Add { fn decline(move _msg: Add) {} }

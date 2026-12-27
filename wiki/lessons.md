@@ -2,7 +2,7 @@
 kind: record
 description: Mistakes made here, one short entry each, with what to do instead.
 paths: []
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # Lessons
@@ -16,4 +16,5 @@ checked: 58cb141
 - **When you replace code, list what the old code guaranteed.** The faster `ask` lost one `cancelled_or`, and a cancelled caller was told `Declined` again. All 19 tests passed. The reviewer found it by reading the old version.
 - **Benchmark as a user would.** Our first program showed 14 ns for `send`. The one in the repository shows about 50, so that is the number we give.
 - **A first prototype measures its author, not the design.** The scheduled one looked up to thirty times slower than pinned. Most of that was a queue too big for Blood's fast path. Time each piece alone before you drop an idea.
+- **Test what a queue does when it overflows, not only that it survives.** All 5,000 messages of our overflow test arrived, so it passed. In which order, nobody had asked, and one actor could keep all the others out.
 - **Keep the end of a benchmark out of the timing.** Asking 10,000 actors for their totals, one by one, took longer than the load itself.

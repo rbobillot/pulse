@@ -1,0 +1,22 @@
+name: Something is wrong
+description: A message lost, a program that hangs, a wrong error, a page that misleads you.
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: The smallest program that shows it
+      render: text
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versions
+      description: The output of `blood --version`, your system, and the version or commit of pulse.
+      placeholder: Blood 0.0.25, Linux x86-64, pulse 0.1.0
+    validations:
+      required: true

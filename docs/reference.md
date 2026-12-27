@@ -1,6 +1,6 @@
 # Reference
 
-Everything is in [`lib.blood`](../lib.blood). For the exact signatures of the version you have, run `blood map pulse --docs`.
+`spawn`, `Ref`, `Reply` and `Error` are in [`lib.blood`](../lib.blood), the pool in [`pool.blood`](../pool.blood). For the exact signatures of the version you have, run `blood map pulse --docs`.
 
 ## Start an actor
 
@@ -14,6 +14,10 @@ Everything is in [`lib.blood`](../lib.blood). For the exact signatures of the ve
 | the block | Gets the address, a `pulse.Ref` |
 
 It needs `std.tasks.Tasks`.
+
+**`pulse.pool(workers, capacity, handle) { pool => ... }`** runs many actors on `workers` tasks, 32 at most even if you ask for more. `std.tasks.Tasks.width()` is a good number. `capacity` and `handle` are as in `spawn`. When the block returns, the pool waits until every actor has handled its messages, ends them all, and returns the block's result.
+
+**`pool.start(state)`** starts one actor and returns its address, a `pulse.Ref`. This one is yours: release it. The actor ends when you call `stop`, when its last address is released, or with the pool. In each case, it first handles what is queued.
 
 ## Messages
 
@@ -29,7 +33,7 @@ It needs `std.tasks.Tasks`.
 | `r.ask_timeout(timeout, { move reply => ... })` | The same, but gives up after about `timeout`, a `std.time.Duration` | The same, and `TimedOut` |
 | `r.stop()` | No new messages. The actor handles the queued ones, then ends | |
 | `r.share()` | Another address for the same actor | |
-| `r.release()` | Gives up an address you got from `share` | |
+| `r.release()` | Gives up an address you got from `share` or `pool.start` | |
 
 The address that `spawn` hands you is only lent: don't release it.
 

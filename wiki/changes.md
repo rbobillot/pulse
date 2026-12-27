@@ -1,8 +1,8 @@
 ---
 kind: guide
 description: Recipes. For each common kind of change, what must change with it and what proves it.
-paths: [lib.blood, examples, docs, scripts/gate, bench]
-checked: 58cb141
+paths: [lib.blood, pool.blood, examples, docs, scripts/gate, bench]
+checked: 52f8fba
 ---
 
 # To change something
@@ -11,10 +11,10 @@ Every recipe starts with a failing test and ends with `scripts/gate`.
 
 ## Change or add a public function
 
-1. Edit `lib.blood`, with a `///` comment that says what the signature doesn't.
-2. Add a `check_` function to `lib_tests.blood`, and call it from a `fibers:` and a `threads:` test.
+1. Edit `lib.blood` or `pool.blood`, with a `///` comment that says what the signature doesn't.
+2. Add a `check_` function to `lib_tests.blood` or `pool_tests.blood`, and call it from a `fibers:` and a `threads:` test.
 3. Update [the reference](../docs/reference.md), and the guide or patterns if a reader would use it there.
-4. If it touches the task or a channel, reread the invariants in [design.md](design.md#invariants), and run the race check: `blood test --tsan -k threads: lib_tests.blood`.
+4. If it touches the task or a channel, reread the invariants in [design.md](design.md#invariants), and run the race check: `blood test --tsan -k threads:`.
 
 ## Add an error
 
@@ -22,7 +22,7 @@ Add the variant to `Error` in `lib.blood`, then the table in [When things fail](
 
 ## Make something faster
 
-Measure before and after with `bench/speed.blood`, as the [performance role](../.agents/roles/performance.md) says. Put what you tried in a decision page, failures included.
+Measure before and after with `bench/speed.blood`, or `bench/crowd.blood` for the pool, as the [performance role](../.agents/roles/performance.md) says. Put what you tried in a decision page, failures included.
 
 ## Change an example
 

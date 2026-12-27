@@ -1,11 +1,13 @@
 ---
 kind: decision
-description: Thousands of actors will share a few workers, and any free worker takes the next actor that has messages. Measured, not built yet.
+description: Thousands of actors will share a few workers, and any free worker takes the next actor that has messages. Two designs measured.
 paths: []
-checked: dcd900b
+checked: 52f8fba
 ---
 
 # 7. Many actors are scheduled, not pinned
+
+Built, with answers to the open questions, in [decision 8](0008-the-pool.md).
 
 **Context.** An actor made by `spawn` holds a thread, so thousands of them need something else. Two designs:
 

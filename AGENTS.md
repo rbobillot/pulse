@@ -1,6 +1,6 @@
 # pulse
 
-Small actors for Blood. The library is one file, `lib.blood`.
+Small actors for Blood. The library is two files: `lib.blood`, and `pool.blood` for thousands of actors.
 
 - How to use it: [README.md](README.md) and [docs/](docs/guide.md).
 - Why things are the way they are, and what is next: [wiki/index.md](wiki/index.md). Resuming work? Start with [wiki/status.md](wiki/status.md).

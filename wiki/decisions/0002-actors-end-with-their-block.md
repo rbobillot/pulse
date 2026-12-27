@@ -2,7 +2,7 @@
 kind: decision
 description: Why an actor can't outlive the spawn call that started it.
 paths: [lib.blood]
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # 2. An actor lives inside its `spawn` call

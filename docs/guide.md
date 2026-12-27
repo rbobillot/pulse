@@ -37,9 +37,9 @@ fn count(mut total: u64, move msg: Msg) needs { std.sys.Stdio } {
 }
 ```
 
-- The state can be any type that Blood can move to another task and drop, such as a number, a struct or a `Map`.
+- The state can be any type that Blood can move to another task and drop, such as a number, a struct or a `Map`. It can't hold a `Ref` or a `Reply`.
 - List the services the handler uses in `needs`. A service of your own must be a `shareable service`, because the handler runs on another task.
-- You can't lose a `Reply`. Answer it, decline it or keep it for later, or the program doesn't compile.
+- You can't lose a `Reply`. Answer it, decline it or pass it on in another message, or the program doesn't compile.
 
 ## 3. Talk to it
 
@@ -82,4 +82,4 @@ The lower path is for [cancelled tasks](failures.md#cancelled-tasks).
 
 Give the test `std.tasks.Tasks.Deterministic` instead of `std.tasks.PoolTasks`. The actor then runs on fibers in a repeatable order. pulse tests itself on both.
 
-Next: [patterns](patterns.md) for more than one actor.
+Next: [patterns](patterns.md), for more than one actor, or thousands.

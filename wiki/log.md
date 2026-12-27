@@ -2,7 +2,7 @@
 kind: state
 description: What happened, oldest first, one or two lines each.
 paths: []
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # Log
@@ -38,3 +38,9 @@ The numbers are in [decision 6](decisions/0006-answers-without-sleeping.md).
 ## [2026-12-27] study | Many actors on a few threads
 
 Two designs, measured on two machines. Scheduled won ([decision 7](decisions/0007-many-actors-are-scheduled.md)).
+
+## [2026-12-27] build | The pool
+
+Thousands of actors on up to 32 workers ([decision 8](decisions/0008-the-pool.md)). A `Ref` can now be used in a `fork` directly.
+
+## [2026-12-27] publish | On GitHub, with the gate in CI

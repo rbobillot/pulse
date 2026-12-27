@@ -2,7 +2,7 @@
 kind: decision
 description: Why every mailbox has a size that the caller chooses.
 paths: [lib.blood]
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # 4. Every mailbox has a fixed size

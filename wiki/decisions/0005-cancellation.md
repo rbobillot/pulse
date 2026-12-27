@@ -2,7 +2,7 @@
 kind: decision
 description: What happens to queued messages and waiting callers when the task around an actor is cancelled.
 paths: [lib.blood, lib_tests.blood]
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # 5. A cancelled actor closes its own mailbox

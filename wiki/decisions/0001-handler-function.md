@@ -2,7 +2,7 @@
 kind: decision
 description: Why an actor is a starting state and a function, and not a type that implements a trait.
 paths: [lib.blood]
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # 1. An actor is a state and a function

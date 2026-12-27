@@ -1,5 +1,12 @@
 # Patterns
 
+| You have | Use |
+|---|---|
+| Steps that follow each other | [One actor feeds another](#one-actor-feeds-another) |
+| Work done in parallel, one result | [Several tasks, one actor](#several-tasks-one-actor) |
+| One actor per user, room or connection | [Thousands of actors](#thousands-of-actors) |
+| A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
+
 ## One actor feeds another
 
 A handler can use the address of an actor started around it. Here a parser sends the numbers it finds to `sum`:
@@ -26,44 +33,61 @@ Send in one direction only. Two actors that ask each other [wait forever](failur
 
 ## Several tasks, one actor
 
-Blood doesn't let your own `fork` borrow a `Ref`. Give each task an address of its own, through a channel:
+A `fork` can use a `Ref` from around it, like any other shared value:
 
 ```blood
-fn work(addresses: std.sync.Channel<pulse.Ref<Msg>>, from: u64) needs { std.sys.Stdio } {
-    if (try addresses.recv()) is .Ok(r) {
-        report(r, from) catch { e => std.sys.Stdio.eprintln("worker $from ended early: $e") }
-        r.release()
-    }
+fn work(r: pulse.Ref<Msg>, from: u64) needs { std.sys.Stdio } {
+    for n in from..from + 10 { r.send(Msg.Done(n)) catch { e => std.sys.Stdio.eprintln("lost $n: $e") } }
 }
 ```
 
-Before the `fork`, put one shared address per task in the channel:
-
 ```blood
-            for _ in 0..2 {
-                match addresses.try_send(r.share()) {
-                    .Ok(_) => (),
-                    .Err(.Full { item }) | .Err(.Closed { item }) => item.release(),
-                }
+            scope {
+                let a = fork { work(r, 1) }
+                let b = fork { work(r, 11) }
+                a.join_ok()
+                b.join_ok()
             }
 ```
 
-Every address from `share` has to be released once. Blood refuses to compile if you forget. The whole program is [`examples/workers.blood`](../examples/workers.blood).
+To keep an address, or to put it in a message, make another one with `r.share()`. Release each of those once: Blood refuses to compile if you forget. The whole program is [`examples/workers.blood`](../examples/workers.blood).
 
-## Many small states
+## Thousands of actors
 
-One actor per user or per room doesn't scale here, since each waiting actor holds a thread. Keep a table in one actor instead, and put the key in the message:
+`pulse.spawn` gives its actor a task, and each waiting task holds a thread. For one actor per room, user or connection, use a pool: its actors share a few workers. The handler is an ordinary one:
 
 ```blood
-fn host(mut posts: Map<u64, u64>, move msg: Msg) {
+/// One room: its state is its posts.
+fn room(mut posts: Vec<str>, move msg: Msg) {
     match move msg {
-        .Post { room } => posts.insert(room, (posts.get(room) ?? 0) + 1),
-        .Posts { room, reply } => reply.send(posts.get(room) ?? 0),
+        .Post(text) => posts.push(text),
+        .Count(reply) => reply.send(posts.len()),
     }
 }
 ```
 
-[`examples/rooms.blood`](../examples/rooms.blood) keeps a thousand rooms this way. One slow message delays every room in the table. If that hurts, start a few of these actors and pick one from the key, for example with `room % 4`.
+`pool.start` takes the starting state and returns the address:
+
+```blood
+        let posts = pulse.pool(4, 64, room) { pool =>
+            let rooms: Vec<pulse.Ref<Msg>> = []
+            for _ in 0..10_000 { rooms.push(pool.start([])) }
+            let posts = try chat(rooms)
+            for r in move rooms { r.release() }
+            posts
+        }
+```
+
+- `4` is the number of workers. `std.tasks.Tasks.width()` gives one per processor thread; above 32, pulse uses 32. `64` is the size of each mailbox.
+- Any free worker takes the next actor that has messages. So a slow room delays only itself, while another worker is free.
+- An actor's state can't hold a `Ref` or a `Reply`. Pass addresses in messages instead.
+- The addresses are yours: release each one. An actor nobody can reach any more ends, after its last message.
+- When the block returns, the pool waits until no actor has anything left to handle, including what they send each other. A task outside the pool that never stops sending keeps it open, so end those first.
+
+> [!WARNING]
+> A handler that waits keeps its worker. If every worker waits for an actor of the same pool, [nothing moves](failures.md#deadlocks).
+
+The whole program is [`examples/rooms.blood`](../examples/rooms.blood).
 
 ## Read the state at the end
 

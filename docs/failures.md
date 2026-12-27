@@ -55,7 +55,7 @@ Blood cancels a task when, for example, another branch of a `race` wins. An acto
 
 Only a question tells its sender. A plain message that was already queued is dropped, although its `send` succeeded. When you need to know that a message was handled, make it a question.
 
-An actor that is waiting for a message notices the cancellation when its `spawn` block ends, or earlier. A handler that never returns can't be cancelled.
+An actor that is waiting for a message notices the cancellation when its `spawn` or `pool` block ends, or earlier. A handler that never returns can't be cancelled.
 
 ## Crashes
 
@@ -70,6 +70,7 @@ These wait forever:
 - an actor that asks itself;
 - two actors that ask each other;
 - an actor that sends to itself while its mailbox is full;
-- an `ask` whose `Reply` the handler keeps and never answers.
+- an `ask` whose `Reply` travels on in messages and is never answered;
+- a [pool](patterns.md#thousands-of-actors) where every worker runs a handler that waits for another actor of that pool, in `ask` or in `send` to a full mailbox. With one worker, a single such handler is enough.
 
 Let messages flow in one direction, and answer with `Reply` instead of sending back. Where you can't be sure, ask with a limit: `r.ask_timeout(std.time.millis(50), { move reply => ... })`. It ends the wait of the one who asks, not the work of the actor. The limit isn't exact: while the mailbox is full, it runs over by about 6%, and more below 10 ms. Tasks waiting in `send` also get the free places first, so with a mailbox that is always full, a short limit often fails.

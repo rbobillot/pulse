@@ -1,0 +1,51 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            hemadoc: linux-amd64
+          - os: macos-15
+            hemadoc: macos-arm64
+    name: gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # Runners differ in CPU, so don't tune the code for the one that compiles it.
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The gate compares wiki pages with the commits they were checked at.
+          fetch-depth: 0
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld
+      - if: runner.os == 'macOS'
+        run: brew install --quiet lld coreutils
+      - uses: anomalyco/blood/.github/actions/setup-blood@427981f4d5a53da52eaa1f70b75170bd23c2de46 # v0.0.25
+        with:
+          version: 0.0.25
+      - name: Install hemadoc
+        run: |
+          file=hemadoc-${{ matrix.hemadoc }}.tar.gz
+          url=https://github.com/rbobillot/hemadoc/releases/download/v0.12.0
+          mkdir -p "$RUNNER_TEMP/hemadoc" && cd "$RUNNER_TEMP/hemadoc"
+          curl -fsSLO "$url/$file" && curl -fsSLO "$url/$file.sha256"
+          shasum -a 256 -c "$file.sha256"
+          tar -xzf "$file" && echo "$PWD" >> "$GITHUB_PATH"
+      - run: scripts/gate
+      # Blood's checkers for data races and memory errors, on real threads.
+      - run: blood test --tsan -k threads:
+      - run: blood test --asan -k threads:

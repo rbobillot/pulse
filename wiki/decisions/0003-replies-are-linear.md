@@ -2,7 +2,7 @@
 kind: decision
 description: Why a Reply must be used exactly once, and why every message type implements Message.
 paths: [lib.blood]
-checked: 58cb141
+checked: 52f8fba
 ---
 
 # 3. A `Reply` can't be dropped
