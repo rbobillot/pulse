@@ -106,7 +106,7 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 
 `room` is an ordinary handler, and you talk to it through the same `Ref`. The whole program is [`examples/rooms.blood`](examples/rooms.blood).
 
-**Actors can start actors.** With `pulse.pool_with`, a handler starts others and keeps their addresses in its state. Here an actor gives half of its work to a new one:
+**Actors can start actors.** With `pulse.pool_with`, a handler can start others, and a state can hold addresses. Here an actor gives half of its work to a new one:
 
 ```blood
 /// Starts an actor for one half. It answers to this one.
