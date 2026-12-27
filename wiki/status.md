@@ -14,8 +14,7 @@ Updated 2026-12-27. Nothing is published: no remote and no tag. The license is M
 **Not verified:**
 
 - More than 64 actors at once. Others report about 253 waiting tasks as the ceiling ([blood-issues.md](blood-issues.md)).
-- macOS and Windows. Everything was run on Linux x86-64.
-- Speed on another machine than the one in [decision 6](decisions/0006-answers-without-sleeping.md).
+- Windows. Linux x86-64 runs the whole gate. On macOS with Apple silicon, the tests, the race and memory checkers and four examples passed at `be36740`, not the docs step.
 - Installing from GitHub, since there is no repository there.
 
 **Waiting for the maintainer:**

@@ -30,3 +30,7 @@ Askers watch for the answer before they sleep ([decision 6](decisions/0006-answe
 ## [2026-12-27] tests | Fiber tests take a seed
 
 ## [2026-12-27] agents | Six roles in `.agents/roles/`
+
+## [2026-12-27] mac | Tests and benchmarks pass on a Mac mini M4
+
+The numbers are in [decision 6](decisions/0006-answers-without-sleeping.md) and [many-actors.md](many-actors.md).

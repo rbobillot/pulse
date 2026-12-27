@@ -24,8 +24,8 @@ Making the slot is cheap, even when the other thread frees it. Sleeping is what 
 
 **Consequences.**
 
-- `ask` is about five times faster.
-- `send` is about 10 ns slower in our benchmark, although its code is the same. Not explained: see the note under the table.
+- `ask` is about five times faster on the PC, three on the Mac.
+- `send` is 5 to 15 ns slower in our benchmark, although its code is the same. Not explained: see the note under the table.
 - An asker keeps a core busy for about a microsecond when the answer is slow.
 - The type of an answer must be `std.Storable`, so it can't borrow.
 - `ask_timeout` came almost for free, since a slot outlives an asker who gave up. While the mailbox is full it naps and tries again, because Blood's channels have no send with a time limit. It adds up its naps, as deterministic tests can't read a clock, and each nap runs over: 1.3 ms for a limit of 1 ms, 1,058 for 1,000. It also loses to tasks waiting in `send`: with four of them on a mailbox of 1, a limit of 5 ms failed about half the time, and 50 ms at most 2 times in 100.
@@ -38,6 +38,17 @@ Making the slot is cheap, even when the other thread frees it. Sleeping is what 
 | `send`, mailbox of 8 | 37-45 | 47-53 |
 | `send`, mailbox of 1,024 | 36-47 | 52-61 |
 | `spawn` and stop | 2,475-2,621 | 2,516-2,807 |
+
+The same benchmark on a Mac mini (M4, 4 fast and 6 efficient cores, macOS 26.6.2, Blood 0.0.25, commit `be36740`), nine runs each. The first run of each program had slower `send`s, up to 65, and is left out of those two rows:
+
+| | Before | After |
+|---|---|---|
+| `ask` | 589-624 | 200-221 |
+| `send`, mailbox of 8 | 26-28 | 31-34 |
+| `send`, mailbox of 1,024 | 14-15 | 13-15 |
+| `spawn` and stop | 1,134-1,226 | 1,129-1,223 |
+
+So `ask` gains less there, about three times. `send` with a small mailbox is slower on both machines, so that isn't noise.
 
 `send` depends on the program around it. The same function took 13 ns in one program and 50 in another, always the same in each. We didn't find out why; it isn't which cores the threads run on. So compare two versions only with the same benchmark.
 
