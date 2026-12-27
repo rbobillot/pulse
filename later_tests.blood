@@ -1,0 +1,216 @@
+namespace pulse
+
+/// An actor that sets reminders, and remembers which came and when.
+priv enum Alarm {
+    /// Remind yourself of `note` in `ms` milliseconds.
+    In { ms: i64, note: u64 },
+    Ring(u64),
+    Heard(Reply<Vec<u64>>),
+    /// Answers after `ms` milliseconds.
+    Answer { ms: i64, reply: Reply<u64> },
+    Now(Reply<u64>),
+}
+
+priv impl Message for Alarm {
+    fn decline(move msg: Alarm) {
+        match move msg {
+            .In { ms: _, note: _ } | .Ring(_) => (),
+            .Heard(reply) => reply.decline(),
+            .Answer { ms: _, reply } => reply.decline(),
+            .Now(reply) => reply.decline(),
+        }
+    }
+}
+
+priv fn alarm(mut heard: Vec<u64>, move msg: Alarm, me: Me<Alarm, Vec<u64>>) {
+    match move msg {
+        .In { ms, note } => me.after(std.time.millis(ms), Alarm.Ring(note)),
+        .Ring(note) => heard.push(note),
+        .Heard(reply) => reply.send(heard.clone()),
+        .Answer { ms, reply } => me.after(std.time.millis(ms), Alarm.Now(reply)),
+        .Now(reply) => reply.send(now()),
+    }
+}
+
+priv fn alarms<R: ?Discard>(workers: u64, body: Pool<Alarm, Vec<u64>> -> R from { body }) -> R needs { std.tasks.Tasks } {
+    pool_with<Alarm, Vec<u64>, R>(workers, 4, alarm, { move _heard => () }, body)
+}
+
+priv fn rung(r: Ref<Alarm>) -> Vec<u64> { (try r.ask({ move reply => Alarm.Heard(reply) })).ok() ?? [] }
+priv fn set(r: Ref<Alarm>, ms: i64, note: u64) { let _ = try r.send(Alarm.In { ms, note }) }
+/// Asks for an answer in `ms` milliseconds, and returns how long it took, in milliseconds.
+priv fn waited(r: Ref<Alarm>, ms: i64) -> Option<u64> {
+    let start = now()
+    match try r.ask({ move reply => Alarm.Answer { ms, reply } }) {
+        .Ok(at) => .Some((at - start) / 1_000_000),
+        .Err(_) => .None,
+    }
+}
+
+/// They come in the order of their times, and not before.
+priv fn check_order() needs { std.tasks.Tasks } {
+    let (early, late) = alarms(2) { p =>
+        let r = p.start([])
+        set(r, 30, 3)
+        set(r, 10, 1)
+        set(r, 20, 2)
+        let early = rung(r)
+        let took = waited(r, 40)
+        let late = rung(r)
+        r.release()
+        ((early, took), late)
+    }
+    let (before, took) = early
+    assert before == []
+    assert (took ?? 0) >= 40
+    assert late == [1u64, 2, 3]
+}
+
+test "fibers: reminders come in time order" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_order() } }
+test "threads: reminders come in time order" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_order() } } }
+
+test "fibers: a reminder of an hour takes exactly an hour, at once" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let took = alarms(2) { p =>
+            let r = p.start([])
+            let took = waited(r, 3_600_000)
+            r.release()
+            took
+        }
+        assert took == Option<u64>.Some(3_600_000)
+    }
+}
+
+/// One worker is held up by an actor that waits for the reminder itself. The other one is free, so it
+/// has to bring the reminder, whichever of the two watched the clock.
+priv fn check_held_up(rounds: u64) -> u64 needs { std.tasks.Tasks } {
+    let rang = 0
+    for _ in 0..rounds {
+        let ring = std.sync.Latch.new(1)
+        pool_with<Held, u64, ()>(2, 4, { mut _n, move msg, me => held(ring, move msg, me) }, { move _n => () }) { p =>
+            let r = p.start(0)
+            let blocked = p.start(0)
+            let _ = try r.ask({ move reply => Held.Remind(reply) })
+            // Lets both workers fall asleep.
+            nap(200_000)
+            let _ = try blocked.ask({ move reply => Held.Block(reply) })
+            r.release()
+            blocked.release()
+        }
+        rang += 1
+    }
+    rang
+}
+
+priv enum Held { Remind(Reply<u64>), Ring, Block(Reply<u64>) }
+priv impl Message for Held {
+    fn decline(move msg: Held) {
+        match move msg { .Ring => (), .Remind(reply) | .Block(reply) => reply.decline() }
+    }
+}
+priv fn held(ring: std.sync.Latch, move msg: Held, me: Me<Held, u64>) {
+    match move msg {
+        .Remind(reply) => {
+            me.after(std.time.millis(2), Held.Ring)
+            reply.send(0)
+        },
+        .Ring => ring.count_down(),
+        .Block(reply) => {
+            ring.wait()
+            reply.send(0)
+        },
+    }
+}
+priv fn nap(ns: u64) { let f = std.sync.WaitFlag.new(); let _ = f.wait_timeout(ns) }
+
+test "threads: a reminder comes while a worker is free" { provide { std.tasks.PoolTasks } { assert check_held_up(300) == 300 } }
+test "fibers: a reminder comes while a worker is free" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { assert check_held_up(3) == 3 } }
+
+/// A pool doesn't wait an hour for a reminder: the actor ends, and whoever waited for an answer hears no.
+priv fn check_early_end() needs { std.tasks.Tasks } {
+    let refused = std.sync.Atomic.new<u64>(0)
+    alarms(2) { p =>
+        let left = p.start([])
+        set(left, 3_600_000, 1)
+        left.release()
+        let r = p.start([])
+        scope {
+            let asker = fork { if waited(r, 3_600_000) is .None { let _ = refused.fetch_add(1, std.sync.Ordering.SeqCst); () } }
+            nap(100_000)
+            r.stop()
+            asker.join_ok()
+        }
+        r.release()
+    }
+    assert refused.load(std.sync.Ordering.SeqCst) == 1
+}
+test "threads: a pool doesn't wait for reminders" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_early_end() } } }
+
+/// Many at once, more than the mailbox holds, some of them due already.
+priv fn check_reminders(n: u64) needs { std.tasks.Tasks } {
+    let got = alarms(3) { p =>
+        let r = p.start([])
+        for i in 0..n { set(r, (i * 7 % 10).to_i64() - 2, i) }
+        while rung(r).len() < n { nap(100_000) }
+        let got = rung(r)
+        r.release()
+        got
+    }
+    got.sort()
+    let all: Vec<u64> = []
+    for i in 0..n { all.push(i) }
+    assert got == all
+}
+test "threads: every reminder comes once" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_reminders(200) } } }
+test "fibers: every reminder comes once" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_reminders(20) } }
+
+test "threads: a cancelled pool declines its reminders" {
+    provide { std.tasks.PoolTasks } {
+        let declined = std.sync.Atomic.new<u64>(0)
+        for _ in 0..50 {
+            scope {
+                let here = std.tasks.scope_token()
+                alarms(2) { p =>
+                    let r = p.start([])
+                    scope {
+                        let asker = fork { if waited(r, 3_600_000) is .None { let _ = declined.fetch_add(1, std.sync.Ordering.SeqCst); () } }
+                        nap(200_000)
+                        here.cancel()
+                        asker.join_ok()
+                    }
+                    r.release()
+                }
+            }
+        }
+        assert declined.load(std.sync.Ordering.SeqCst) == 50
+    }
+}
+
+/// Time can't run out: after the longest delays there are, a short one still comes.
+test "fibers: a reminder comes at the end of time" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let last = alarms(2) { p =>
+            let r = p.start([])
+            for _ in 0..3 { let _ = waited(r, std.i64.MAX / 1_000_000) }
+            let last = waited(r, 1)
+            r.release()
+            last
+        }
+        assert last is .Some(_)
+    }
+}
+
+/// The heap gives back the earliest one first, whatever the order they came in.
+test "reminders are sorted by time" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let times: Vec<u64> = []
+    for _ in 0..seed % 50 { times.push(random.below(20)) }
+    let all: Vec<Due> = []
+    for at in times { push_due(mut all, Due { at, ticket: Ticket { seat: 0, at: 0, watch: 0 } }) }
+    let got: Vec<u64> = []
+    while all.len() > 0 { got.push(pop_due(mut all).at) }
+    times.sort()
+    assert got == times
+}

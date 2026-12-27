@@ -86,6 +86,12 @@ A trap, such as a division by zero or an overflow, ends the whole program with e
 
 For failures you expect, make them part of the conversation: answer with a `Result`, or decline.
 
+## `unsupported budget` when you build
+
+Blood gives up when your messages hold the address of another type of actor, and the messages of that one hold addresses too. Say a `Room` message has a `Ref<User>`: then no `User` message can have a `Ref`, neither to a room nor to a user. Use one pool instead, with one `enum` for all the messages and one for the states.
+
+These are fine: addresses of the same type, as many as you like, and addresses of other types whose messages hold none. A `Reply<u64>` or another plain answer doesn't count.
+
 ## Deadlocks
 
 These wait forever:

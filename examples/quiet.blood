@@ -1,0 +1,47 @@
+/// A chat that closes when nobody has said anything for a while. Run it: `blood run examples.quiet.main`
+namespace examples.quiet
+
+enum Msg {
+    Say,
+    /// Answers with the number of messages once the chat is quiet.
+    WhenQuiet(pulse.Reply<u64>),
+    Check { said: u64, reply: pulse.Reply<u64> },
+}
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Say => (),
+            .WhenQuiet(reply) => reply.decline(),
+            .Check { said: _, reply } => reply.decline(),
+        }
+    }
+}
+
+const QUIET: std.time.Duration = std.time.millis(50)
+
+fn chat(mut said: u64, move msg: Msg, me: pulse.Me<Msg, u64>) {
+    match move msg {
+        .Say => said += 1,
+        .WhenQuiet(reply) => me.after(QUIET, Msg.Check { said, reply }),
+        .Check { said: before, reply } => {
+            // Somebody spoke in the meantime: look again later.
+            if said > before { return me.after(QUIET, Msg.Check { said, reply }) }
+            reply.send(said)
+            me.stop()
+        },
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let said = pulse.pool_with<Msg, u64, Result<u64, pulse.Error>>(2, 8, chat, { move _said => () }) { p =>
+            let room = p.start(0)
+            for _ in 0..3 { let _ = try room.send(Msg.Say) }
+            let said = try room.ask<Msg, u64>({ move reply => Msg.WhenQuiet(reply) })
+            room.release()
+            said
+        }
+        std.sys.Stdio.eprintln("${said?} messages, then it was quiet")
+    }
+}

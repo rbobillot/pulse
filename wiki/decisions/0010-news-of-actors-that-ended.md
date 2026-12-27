@@ -22,7 +22,7 @@ checked: f43d78e
 **Accepted.**
 
 - There is no `unwatch`. Entries of watchers that ended stay with a long-lived actor until it ends, 24 bytes each.
-- An actor that watches very many others looks through all its watches for each one that ends. With 80,000 a whole test took 6.6 s.
+- An actor that watched very many others looked through all its watches for each one that ended. [Decision 12](0012-reminders.md) fixed that.
 - News of two actors can come in either order, as two workers can each bring one.
 - A sleeping worker can't miss a ticket, because it checks `ticketed` once more after it says it's `asleep`. No test shows it: the gap is a few nanoseconds.
 

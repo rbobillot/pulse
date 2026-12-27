@@ -158,6 +158,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 | `call`, `ask` | `r.ask(...)`, or `r.ask_timeout(...)` |
 | Selective receive, `become` | Not there: `match` on the message and your state |
 | `monitor`, `watch` | `me.watch(other, msg)` |
+| `send_after`, timers | `me.after(delay, msg)` |
 | Restart after a failure | [A few lines in the handler](docs/failures.md#a-fresh-start) |
 | Supervisors, links | [Not there](#limits) |
 | Actors on other machines | Not there |
