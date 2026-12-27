@@ -13,8 +13,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c4162f" alt="MIT license"></a>
 </p>
 
+Give each room, connection or worker its own state. pulse hands it one message at a time, so your code never has to lock that state.
+
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Your code sends messages to a mailbox. The actor takes them one at a time and owns its state. Each question gets one reply." width="760">
+  <img src="docs/assets/how-it-works.svg" alt="Your code sends messages to a mailbox. The actor takes them one at a time and owns its state. Each question carries a Reply, for one answer." width="760">
 </p>
 
 > [!NOTE]
@@ -55,7 +57,7 @@ Start it with `0` as its state and room for `8` messages. When the block ends, s
 
 That prints `total: 42`. The whole program is [`examples/counter.blood`](examples/counter.blood).
 
-**Forget the reply, and it doesn't compile.** Nobody waits for an answer that was lost by accident:
+**Forget the reply, and it doesn't compile.** So a handler can't lose a question by accident. An answer can still be slow, and `ask_timeout` stops waiting for it:
 
 ```console
 $ blood check
@@ -82,7 +84,7 @@ https://raw.githubusercontent.com/rbobillot/pulse/main/docs/patterns.md
 
 ## Ten thousand actors, four threads
 
-One actor per room, user or connection? Start them in a pool. They share a few workers, and a slow one only delays itself:
+One actor per room, user or connection? Start them in a pool. They share a few workers, and while one of those is free, a slow actor only delays itself:
 
 ```blood
         let posts = pulse.pool(4, 64, room) { pool =>
@@ -112,16 +114,16 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 | Ask, and get the answer | 0.2 µs | 0.3 µs |
 | Start an actor in a pool | 24-48 ns | 0.2 µs |
 | Memory of an actor in a pool, before its first message | 205 bytes | 177 bytes |
-| Slowest 1% of answers, next to an actor stuck for 1 ms | 0.5-1.2 µs | 1.1-4.5 µs |
+| 99% of answers arrive within, next to an actor stuck for 1 ms | 0.5-1.2 µs | 1.1-4.5 µs |
 
-The last row is for 10,000 actors on 4 workers. Try it on your machine: `blood build bench.crowd.main -o crowd && ./crowd`. How we measured, and what didn't work, is in decisions [6](wiki/decisions/0006-answers-without-sleeping.md) and [8](wiki/decisions/0008-the-pool.md).
+The last row is for 10,000 actors on 4 workers, the others are separate measurements. Try it on your machine: `blood build bench.crowd.main -o crowd && ./crowd`. How we measured, and what didn't work, is in decisions [6](wiki/decisions/0006-answers-without-sleeping.md) and [8](wiki/decisions/0008-the-pool.md).
 
 ## What you get
 
 | | |
 |---|---|
 | **No runaway queues** | Mailboxes have a fixed size, and a full one makes senders wait |
-| **No strays** | An actor never outlives the block that started it, and finishes its queue first |
+| **No strays** | An actor never outlives the block that started it. It finishes its queue first, unless its task is cancelled |
 | **Real work in handlers** | They can print, read files and use other services |
 | **Failures with a reason** | `Stopped`, `Declined`, `Cancelled` or `TimedOut`, and [what each one means](docs/failures.md) |
 | **Tests you can repeat** | Actors also run on Blood's deterministic tasks, where a seed fixes the order |
@@ -158,7 +160,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 - **A crash ends the whole program.** A trap, such as a division by zero, isn't contained to one actor, so there is no supervision.
 - **A handler that waits for another actor of its pool holds a worker.** If all of them wait, [nothing moves](docs/failures.md#deadlocks).
 - **An actor from `pulse.spawn` holds a thread while it waits.** For more than a few dozen, use a pool.
-- **A pool has 32 workers at most.**
+- **A pool has 32 workers at most**, even if you ask for more.
 - **A state can't hold a `Ref` or a `Reply`.** Pass them in messages.
 
 ## Contributing
