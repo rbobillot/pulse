@@ -1,0 +1,215 @@
+namespace pulse
+
+priv enum CounterMsg {
+    Add(u64),
+    Total(Reply<u64>),
+    Refuse(Reply<u64>),
+}
+
+priv impl Message for CounterMsg {
+    fn decline(move msg: CounterMsg) {
+        match move msg {
+            .Add(_) => (),
+            .Total(reply) | .Refuse(reply) => reply.decline(),
+        }
+    }
+}
+
+priv impl Message for u64 { fn decline(move _msg: u64) {} }
+
+priv fn count(mut total: u64, move msg: CounterMsg) {
+    match move msg {
+        .Add(n) => total += n,
+        .Total(reply) => reply.send(total),
+        .Refuse(reply) => reply.decline(),
+    }
+}
+
+/// Adds `n` ones and says how many were accepted.
+priv fn add_ones(r: Ref<CounterMsg>, n: u64) -> u64 {
+    let sent = 0
+    for _ in 0..n {
+        if (try r.send(CounterMsg.Add(1))) is .Ok(_) { sent += 1 }
+    }
+    sent
+}
+
+priv fn total_of(r: Ref<CounterMsg>) -> Result<u64, Error> { try r.ask({ move reply => CounterMsg.Total(reply) }) }
+
+priv fn check_sum() needs { std.tasks.Tasks } {
+    let (sent, total) = spawn(0, 2, count) { r =>
+        let sent = add_ones(r, 100)
+        (sent, total_of(r))
+    }
+    assert sent == 100
+    assert total == Result<u64, Error>.Ok(100)
+}
+
+priv fn check_decline() needs { std.tasks.Tasks } {
+    let answer: Result<u64, Error> = spawn(0, 8, count) { r => try r.ask({ move reply => CounterMsg.Refuse(reply) }) }
+    assert answer == Result<u64, Error>.Err(Error.Declined)
+}
+
+priv fn check_stop() needs { std.tasks.Tasks } {
+    let (queued, late, answer) = spawn(0, 8, count) { r =>
+        let queued = add_ones(r, 5)
+        r.stop()
+        (queued, add_ones(r, 3), total_of(r))
+    }
+    assert queued == 5
+    assert late == 0
+    assert answer == Result<u64, Error>.Err(Error.Stopped)
+}
+
+/// The inner actor is stopped with numbers still queued: 110 means none were lost.
+priv fn check_pipeline() needs { std.tasks.Tasks } {
+    let total = spawn(0, 4, count) { totals =>
+        spawn(2, 1, { mut factor, move n: u64 =>
+            let _ = try totals.send(CounterMsg.Add(n * factor))
+            ()
+        }) { doubler => for n in 1..=10 { let _ = try doubler.send(n) } }
+        total_of(totals)
+    }
+    assert total == Result<u64, Error>.Ok(110)
+}
+
+priv shareable service Prices { fn of(item: u64) -> u64 }
+priv layer Prices.Triple: Prices { fn of(item: u64) -> u64 { item * 3 } }
+
+priv fn bill(mut total: u64, move msg: CounterMsg) needs { Prices } {
+    match move msg {
+        .Add(item) => total += Prices.of(item),
+        .Total(reply) | .Refuse(reply) => reply.send(total),
+    }
+}
+
+priv fn check_service() needs { std.tasks.Tasks, Prices } {
+    let total = spawn(0, 4, bill) { r =>
+        let _ = add_ones(r, 5)
+        total_of(r)
+    }
+    assert total == Result<u64, Error>.Ok(15)
+}
+
+/// Whether the mailbox closes by itself while we keep knocking.
+priv fn closes_soon(r: Ref<CounterMsg>) -> bool {
+    for _ in 0..5_000_000 {
+        match r.try_send(CounterMsg.Add(1)) {
+            .Ok(_) => (),
+            .Err(.Full { item }) => Message.decline(move item),
+            .Err(.Closed { item }) => {
+                Message.decline(move item)
+                return true
+            },
+        }
+    }
+    false
+}
+
+priv fn add_from(addresses: std.sync.Channel<Ref<CounterMsg>>) {
+    if (try addresses.recv()) is .Ok(r) {
+        let _ = add_ones(r, 50)
+        Ref.release(move r)
+    }
+}
+
+/// Your own `fork` can't borrow a [[Ref]], so each task gets a shared one through a channel.
+priv fn check_forks() needs { std.tasks.Tasks } {
+    let addresses = std.sync.Channel.new<Ref<CounterMsg>>(2)
+    let total = spawn(0, 4, count) { r =>
+        for _ in 0..2 {
+            match addresses.try_send(r.share()) {
+                .Ok(_) => (),
+                .Err(.Full { item }) | .Err(.Closed { item }) => Ref.release(move item),
+            }
+        }
+        scope {
+            let a = fork { add_from(addresses) }
+            let b = fork { add_from(addresses) }
+            a.join_ok()
+            b.join_ok()
+        }
+        total_of(r)
+    }
+    addresses.close_drain { move r => Ref.release(move r) }
+    assert total == Result<u64, Error>.Ok(100)
+}
+
+/// Starts an actor, then waits at `gate` until every other actor is running too.
+priv fn one_of_many(gate: std.sync.Barrier) -> u64 needs { std.tasks.Tasks } {
+    spawn(0, 1, count) { r =>
+        let _ = add_ones(r, 1)
+        let _ = gate.wait()
+        total_of(r).ok() ?? 0
+    }
+}
+
+priv fn check_many() needs { std.tasks.Tasks } {
+    let gate = std.sync.Barrier.new(64)
+    let totals = std.tasks.for_n_bounded<u64>(64, 64, { _i => one_of_many(gate) })
+    let sum = 0
+    for n in totals { sum += n }
+    assert sum == 64
+}
+
+test "fibers: messages all arrive through a tiny mailbox" { provide { std.tasks.Tasks.Deterministic } { check_sum() } }
+test "fibers: a declined question says so" { provide { std.tasks.Tasks.Deterministic } { check_decline() } }
+test "fibers: a stopped actor refuses new messages" { provide { std.tasks.Tasks.Deterministic } { check_stop() } }
+test "fibers: an actor finishes its queue and can message another" { provide { std.tasks.Tasks.Deterministic } { check_pipeline() } }
+test "fibers: a handler can use a service" { provide { std.tasks.Tasks.Deterministic, Prices.Triple } { check_service() } }
+test "fibers: two tasks can talk to one actor" { provide { std.tasks.Tasks.Deterministic } { check_forks() } }
+test "fibers: 64 actors live at once" { provide { std.tasks.Tasks.Deterministic } { check_many() } }
+
+test "threads: messages all arrive through a tiny mailbox" { provide { std.tasks.PoolTasks } { check_sum() } }
+test "threads: a declined question says so" { provide { std.tasks.PoolTasks } { check_decline() } }
+test "threads: a stopped actor refuses new messages" { provide { std.tasks.PoolTasks } { check_stop() } }
+test "threads: an actor finishes its queue and can message another" { provide { std.tasks.PoolTasks } { check_pipeline() } }
+test "threads: a handler can use a service" { provide { std.tasks.PoolTasks, Prices.Triple } { check_service() } }
+test "threads: two tasks can talk to one actor" { provide { std.tasks.PoolTasks } { check_forks() } }
+test "threads: 64 actors live at once" { provide { std.tasks.PoolTasks } { check_many() } }
+
+test "threads: a cancelled actor closes its mailbox instead of losing messages" {
+    provide { std.tasks.PoolTasks } {
+        let refused = scope {
+            let here = std.tasks.scope_token()
+            spawn(0, 1, count) { r =>
+                let _ = total_of(r)
+                here.cancel()
+                closes_soon(r)
+            }
+        }
+        assert refused
+    }
+}
+
+/// The actor waits at `gate`, so it can't answer before the caller gives up.
+test "threads: a cancelled caller is told so, not that the actor declined" {
+    provide { std.tasks.PoolTasks } {
+        let gate = std.sync.Channel.new<u64>(1)
+        let (answer, after) = spawn(0, 4, { mut total: u64, move msg: CounterMsg =>
+            let _ = try gate.recv()
+            count(mut total, move msg)
+        }) { r =>
+            let answer = scope {
+                std.tasks.scope_token().cancel()
+                total_of(r)
+            }
+            gate.close()
+            (answer, total_of(r))
+        }
+        gate.release()
+        assert answer == Result<u64, Error>.Err(Error.Cancelled)
+        assert after == Result<u64, Error>.Ok(0)
+    }
+}
+
+/// The actor may or may not get to answer first; either way nothing hangs or blames it.
+test "threads: an actor started in a cancelled task doesn't hang" {
+    provide { std.tasks.PoolTasks } {
+        let answer = scope {
+            std.tasks.scope_token().cancel()
+            spawn(0, 4, count) { r => total_of(r) }
+        }
+        assert answer == Result<u64, Error>.Err(Error.Cancelled) || answer == Result<u64, Error>.Ok(0)
+    }
+}

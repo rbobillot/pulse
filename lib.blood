@@ -1,0 +1,135 @@
+/// Small actors for Blood: private state, a mailbox, and one message at a time.
+///
+/// [[spawn]] starts an actor from its state and the function that handles its messages. Talk to it
+/// through its [[Ref]]. An actor lives inside the `spawn` call that started it, so it never
+/// outlives its caller.
+namespace pulse
+
+/// A type actors can receive.
+pub trait Message {
+    /// Gives up on a message no actor will handle. Call [[Reply.decline]] on any reply it carries;
+    /// there's nothing to do for the rest.
+    fn decline(move msg: Self);
+}
+
+/// An actor's address. Anyone holding one can send it messages.
+pub linear struct Ref<M> { priv sink: std.sync.Sink<M> }
+
+/// The right to answer one question, once. It's linear, so a handler can't drop one by accident:
+/// it has to answer, decline, or keep it for later.
+pub linear struct Reply<T> { priv sink: std.sync.Sink<T> }
+
+/// Why a message or a question failed.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// The actor had already stopped, so it never saw the message.
+    Stopped,
+    /// The question was declined: by the actor, or because the actor stopped first.
+    Declined,
+    /// The caller's own task was cancelled. The actor may still handle a question it was asked.
+    Cancelled,
+}
+
+/// Queues `msg`, waiting while the mailbox is full. Declines `msg` if it can't be queued.
+pub fn Ref.send<M: ?Discard + std.Portable + Message>(r: Ref<M>, move msg: M) fails { Error } {
+    match r.sink.send(move msg) {
+        .Ok(_) => (),
+        .Err(.Full { item }) | .Err(.Closed { item }) => {
+            Message.decline(move item)
+            fail cancelled_or(Error.Stopped)
+        },
+    }
+}
+
+/// Queues `msg` only if there's room right now; otherwise hands it back in `.Full` or `.Closed`.
+pub fn Ref.try_send<M: ?Discard + std.Portable>(r: Ref<M>, move msg: M) -> Result<(), std.sync.SendError<M>> {
+    r.sink.try_send(move msg)
+}
+
+/// Asks the actor to stop: it takes no new messages, handles those already queued, then ends.
+pub fn Ref.stop<M: ?Discard + std.Portable>(r: Ref<M>) { r.sink.close() }
+
+/// Another address for the same actor, to give to someone else. Release each one.
+pub fn Ref.share<M: ?Discard + std.Portable>(r: Ref<M>) -> Ref<M> { Ref<M> { sink: r.sink.share() } }
+
+pub fn Ref.release<M: ?Discard + std.Portable>(move r: Ref<M>) {
+    let Ref { sink } = move r
+    std.sync.Sink.release(move sink)
+}
+
+/// Sends the message `question` builds around a [[Reply]], then waits for the answer.
+///
+/// An actor that asks itself, or two that ask each other, wait forever.
+pub fn Ref.ask<M: ?Discard + std.Portable + Message, T: std.Portable>(
+    r: Ref<M>,
+    question: (move Reply<T>) -> M,
+) -> T fails { Error } {
+    let answers = std.sync.Channel.new<T>(1)
+    defer std.sync.Channel.release(move answers)
+    let msg = question(move Reply<T> { sink: answers.sink() })
+    r.send(move msg)?
+    answers.recv() catch { std.sync.ChannelClosed {} => fail cancelled_or(Error.Declined) }
+}
+
+/// Answers the question.
+pub fn Reply.send<T: std.Portable>(move reply: Reply<T>, move answer: T) {
+    let Reply { sink } = move reply
+    let _ = sink.send(move answer)
+    std.sync.Sink.release(move sink)
+}
+
+/// Refuses to answer: the asker gets `Error.Declined`.
+pub fn Reply.decline<T: std.Portable>(move reply: Reply<T>) {
+    let Reply { sink } = move reply
+    std.sync.Sink.release(move sink)
+}
+
+/// A cancelled task finds every channel closed, so `why` would blame the actor for it.
+priv fn cancelled_or(why: Error) -> Error { if std.tasks.scope_cancelled() { Error.Cancelled } else { why } }
+
+/// The actor's task: takes its state from `seat`, since `fork` can't take ownership, and handles
+/// messages until the mailbox is closed and empty.
+///
+/// Cancellation ends the loop early. Closing the mailbox and declining the rest right here means no
+/// later message is accepted then forgotten, and nobody waits for an answer that can't come.
+priv fn drive<M: ?Discard + std.Portable + Message, S: std.Portable>(
+    mailbox: std.sync.Channel<M>,
+    seat: std.sync.Channel<S>,
+    handle: (mut S, move M) -> () from { handle },
+) {
+    if seat.try_recv() is .Ok(state) {
+        while (try mailbox.recv()) is .Ok(msg) { handle(mut state, move msg) }
+    }
+    mailbox.close()
+    while mailbox.try_recv() is .Ok(msg) { Message.decline(move msg) }
+}
+
+/// Runs an actor on its own task while `body` talks to it, then stops it and waits for it to handle
+/// everything already queued. Returns `body`'s result.
+///
+/// `handle` gets the actor's state and one message at a time, and may use any service its caller
+/// has. `capacity` bounds the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects
+/// every message you sent before. If the surrounding task is cancelled, messages still queued are
+/// declined instead of handled.
+pub fn spawn<M: ?Discard + std.Portable + Message, S: std.Portable, R: ?Discard>(
+    move state: S,
+    capacity: u64,
+    handle: (mut S, move M) -> () from { handle },
+    body: Ref<M> -> R from { body },
+) -> R needs { std.tasks.Tasks } requires capacity > 0 {
+    let mailbox = std.sync.Channel.new<M>(capacity)
+    let address = Ref<M> { sink: mailbox.sink() }
+    let seat = std.sync.Channel.new<S>(1)
+    let _ = seat.try_send(move state)
+    let result = scope {
+        let task = fork { drive<M, S>(mailbox, seat, handle) }
+        let result = body(address)
+        mailbox.close()
+        task.join_ok()
+        result
+    }
+    Ref.release(move address)
+    seat.release()
+    for left in move std.sync.Channel.into_vec(move mailbox) { Message.decline(move left) }
+    result
+}
