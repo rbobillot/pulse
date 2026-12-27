@@ -19,7 +19,6 @@ Updated 2026-12-27. Public at <https://github.com/rbobillot/pulse>, version 0.1.
 **Waiting for the maintainer:**
 
 - Whether to offer pulse to Blood as `pkg/actor`: Blood asks for plain package names.
-- Whether to report [the fork in a loop](blood-issues.md#a-fork-in-a-loop) to Blood.
 - A docs site, planned for later with hemadoc.
 
 **Next:** see the [backlog](backlog.md). State that can hold addresses is what people will miss first.
