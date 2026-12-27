@@ -2,7 +2,7 @@
 kind: decision
 description: The public shape of the pool, how long its actors live, and what a full line, a full inbox and cancellation do.
 paths: [pool.blood, pool_tests.blood, bench/crowd.blood, bench/memory.blood]
-checked: 52f8fba
+checked: cd79776
 ---
 
 # 8. A pool gives out ordinary addresses

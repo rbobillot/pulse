@@ -47,8 +47,10 @@ fn talk(counter: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {
 Start it with `0` as its state and room for `8` messages. When the block ends, so does the actor:
 
 ```blood
+    provide { std.tasks.PoolTasks } {
         let total = pulse.spawn(0, 8, count) { counter => try talk(counter) }
         std.sys.Stdio.eprintln("total: ${total?}")
+    }
 ```
 
 That prints `total: 42`. The whole program is [`examples/counter.blood`](examples/counter.blood).

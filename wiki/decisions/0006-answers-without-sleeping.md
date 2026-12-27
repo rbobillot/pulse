@@ -2,7 +2,7 @@
 kind: decision
 description: Why ask waits on a small shared slot, watched for about a microsecond before sleeping, and not on a channel.
 paths: [lib.blood, bench]
-checked: 52f8fba
+checked: cd79776
 ---
 
 # 6. An asker watches for its answer before it sleeps

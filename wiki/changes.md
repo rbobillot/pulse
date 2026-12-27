@@ -2,7 +2,7 @@
 kind: guide
 description: Recipes. For each common kind of change, what must change with it and what proves it.
 paths: [lib.blood, pool.blood, examples, docs, scripts/gate, bench]
-checked: 52f8fba
+checked: cd79776
 ---
 
 # To change something
