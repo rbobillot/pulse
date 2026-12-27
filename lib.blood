@@ -255,8 +255,8 @@ priv fn drive<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portab
 /// everything already queued. Returns `body`'s result.
 ///
 /// `handle` gets the actor's state and one message at a time, and may use any service its caller
-/// has. The state can't hold a [[Ref]] or a [[Reply]]. `capacity` bounds the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects
-/// every message you sent before. If the surrounding task is cancelled, messages still queued are
+/// has. The state can't hold a [[Ref]] or a [[Reply]], but with [[pool_with]] it can. `capacity` bounds
+/// the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects every message you sent before. If the surrounding task is cancelled, messages still queued are
 /// declined instead of handled.
 pub fn spawn<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable, R: ?Discard>(
     move state: S,

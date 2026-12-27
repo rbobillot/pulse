@@ -1,0 +1,67 @@
+/// A lobby opens a chat room the first time a message names it, and passes on what is said there. Two
+/// kinds of actors, so two pools. Run it: `blood run examples.lobby.main`
+namespace examples.lobby
+
+enum RoomMsg { Post(str), Count(pulse.Reply<u64>) }
+
+impl pulse.Message for RoomMsg {
+    fn decline(move msg: RoomMsg) {
+        match move msg {
+            .Post(_) => (),
+            .Count(reply) => reply.decline(),
+        }
+    }
+}
+
+/// One room: its state is its posts.
+fn room(mut posts: Vec<str>, move msg: RoomMsg) {
+    match move msg {
+        .Post(text) => posts.push(text),
+        .Count(reply) => reply.send(posts.len()),
+    }
+}
+
+/// A message for the room called `name`.
+struct Say { name: str, what: RoomMsg }
+
+impl pulse.Message for Say { fn decline(move msg: Say) { pulse.Message.decline(move msg.what) } }
+
+struct Open { name: str, at: pulse.Ref<RoomMsg> }
+
+/// The lobby: its state is the address of every room it opened.
+fn lobby(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Say) {
+    let Say { name, what } = move msg
+    let at = 0
+    while at < open.len() && open[at].name != name { at += 1 }
+    if at == open.len() { open.push(Open { name, at: rooms.start([]) }) }
+    let _ = try open[at].at.send(move what)
+}
+
+/// When the lobby ends, it lets go of its rooms, and they end too.
+fn close(move open: Vec<Open>) { for r in move open { r.at.release() } }
+
+/// The question goes through the lobby, and the room answers.
+fn posts_in(desk: pulse.Ref<Say>, name: str) -> u64 fails { pulse.Error } {
+    desk.ask({ move reply => Say { name: name.clone(), what: RoomMsg.Count(reply) } })?
+}
+
+fn chat(desk: pulse.Ref<Say>) -> (u64, u64) fails { pulse.Error } {
+    desk.send(Say { name: "blood", what: RoomMsg.Post("hello") })?
+    desk.send(Say { name: "pulse", what: RoomMsg.Post("hello") })?
+    desk.send(Say { name: "blood", what: RoomMsg.Post("hello again") })?
+    (posts_in(desk, "blood")?, posts_in(desk, "pulse")?)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let posts = pulse.pool(4, 64, room) { rooms =>
+            pulse.pool_with(1, 64, { mut open, move msg, _me => lobby(rooms, mut open, move msg) }, close) { desks =>
+                let desk = desks.start([])
+                let posts = try chat(desk)
+                desk.release()
+                posts
+            }
+        }
+        std.sys.Stdio.eprintln("posts in each room: ${posts?}")
+    }
+}

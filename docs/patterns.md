@@ -6,6 +6,8 @@
 | Steps that follow each other | [One actor feeds another](#one-actor-feeds-another) |
 | Work done in parallel, one result | [Several tasks, one actor](#several-tasks-one-actor) |
 | One actor per user, room or connection | [Thousands of actors](#thousands-of-actors) |
+| Work that grows, or actors that know each other | [Actors that start actors](#actors-that-start-actors) |
+| Rooms and users, orders and stocks | [Several types of actors](#several-types-of-actors) |
 | A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
 
 ## A question that carries data
@@ -101,7 +103,7 @@ fn room(mut posts: Vec<str>, move msg: Msg) {
 
 - `4` is the number of workers. `std.tasks.Tasks.width()` gives one per processor thread; above 32, pulse uses 32. `64` is the size of each mailbox.
 - Any free worker takes the next actor that has messages. So a slow room delays only itself, while another worker is free.
-- An actor's state can't hold a `Ref` or a `Reply`. Pass addresses in messages instead.
+- An actor's state can't hold a `Ref` or a `Reply`. [`pulse.pool_with`](#actors-that-start-actors) lifts that.
 - The addresses are yours: release each one. An actor nobody can reach any more ends, after its last message.
 - When the block returns, the pool waits until no actor has anything left to handle, including what they send each other. A task outside the pool that never stops sending keeps it open, so end those first.
 
@@ -109,6 +111,94 @@ fn room(mut posts: Vec<str>, move msg: Msg) {
 > A handler that waits keeps its worker. If every worker waits for an actor of the same pool, [nothing moves](failures.md#deadlocks).
 
 The whole program is [`examples/rooms.blood`](../examples/rooms.blood).
+
+## Actors that start actors
+
+`pulse.pool_with` is a pool with two more abilities. A state can hold a `Ref` or a `Reply`, and the handler gets a third argument, `me`: `me.start(state)` starts another actor of the pool, and `me.address()` is your own address, to give to someone. [The reference](reference.md#start-an-actor) has the rest.
+
+Here an actor that has too much to add up shares the work. It remembers who asked, and how many parts are missing:
+
+```blood
+/// Who wants the result: whoever asked first, or the actor that shared out the work.
+enum Asker { Outside(pulse.Reply<u64>), Parent(pulse.Ref<Msg>) }
+
+struct State { asker: Option<Asker>, missing: u64, total: u64 }
+```
+
+It starts another actor for each half, with its own address as the place to answer:
+
+```blood
+/// Starts an actor for one half. It answers to this one.
+fn hand_over(from: u64, to: u64, me: pulse.Me<Msg, State>) {
+    let child = me.start(new())
+    let _ = try child.send(Msg.Sum { from, to, asker: Asker.Parent(me.address()) })
+    child.release()
+}
+```
+
+Release what you get from `me.start` and `me.address`, as here, or keep it in the state, as [the lobby](#several-types-of-actors) does. The compiler refuses to lose one. So to put a new value in a field, swap the old one out and let go of it:
+
+```blood
+                hand_over(from, middle, me)
+                hand_over(middle, to, me)
+                state.missing = 2
+                release(move std.mem.replace(mut state.asker, .Some(move asker)))
+```
+
+`release` is a function of this example. `pool_with` takes one too, as its last argument, and calls it with the state when an actor ends, however it ends:
+
+```blood
+        let total = pulse.pool_with(4, 8, add, { move state => release(move state.asker) }) { pool =>
+            let first = pool.start(new())
+            let total = try first.ask({ move reply => Msg.Sum { from: 1, to: 1_000_001, asker: Asker.Outside(reply) } })
+```
+
+The whole program is [`examples/split.blood`](../examples/split.blood).
+
+> [!WARNING]
+> - **Give the mailbox room for every answer.** If twelve actors answer one whose mailbox holds eight, all the workers can end up waiting for it, and [nothing moves](failures.md#deadlocks).
+> - **Only release and decline in the last function.** When the pool ends, the other actors already refuse messages, and waiting for one can hang.
+
+Actors that hold each other's address, or their own, end with `stop` or with the pool.
+
+## Several types of actors
+
+The actors of a pool have one type of message and one type of state. For two types, use two pools: a handler can start actors in a pool from around it. Here a lobby opens a room the first time a message names it, keeps its address, and passes the message on:
+
+```blood
+struct Open { name: str, at: pulse.Ref<RoomMsg> }
+
+/// The lobby: its state is the address of every room it opened.
+fn lobby(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Say) {
+    let Say { name, what } = move msg
+    let at = 0
+    while at < open.len() && open[at].name != name { at += 1 }
+    if at == open.len() { open.push(Open { name, at: rooms.start([]) }) }
+    let _ = try open[at].at.send(move what)
+}
+
+/// When the lobby ends, it lets go of its rooms, and they end too.
+fn close(move open: Vec<Open>) { for r in move open { r.at.release() } }
+```
+
+```blood
+        let posts = pulse.pool(4, 64, room) { rooms =>
+            pulse.pool_with(1, 64, { mut open, move msg, _me => lobby(rooms, mut open, move msg) }, close) { desks =>
+                let desk = desks.start([])
+```
+
+A question goes through the lobby in the same way, and the room answers it:
+
+```blood
+/// The question goes through the lobby, and the room answers.
+fn posts_in(desk: pulse.Ref<Say>, name: str) -> u64 fails { pulse.Error } {
+    desk.ask({ move reply => Say { name: name.clone(), what: RoomMsg.Count(reply) } })?
+}
+```
+
+The addresses are in a `Vec`, because a `Map` can't hold a `Ref`. With many rooms, keep their positions in a `Map`. The whole program is [`examples/lobby.blood`](../examples/lobby.blood).
+
+Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types that talk both ways belong in one pool, with an `enum` for the messages and one for the states.
 
 ## Read the state at the end
 

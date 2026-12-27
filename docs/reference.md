@@ -19,6 +19,21 @@ It needs `std.tasks.Tasks`.
 
 **`pool.start(state)`** starts one actor and returns its address, a `pulse.Ref`. This one is yours: release it. The actor ends when you call `stop`, when its last address is released, or with the pool. In each case, it first handles what is queued.
 
+**`pulse.pool_with(workers, capacity, handle, release) { pool => ... }`** is a pool whose states can hold a `Ref` or a `Reply`, and whose actors can start others.
+
+| Argument | |
+|---|---|
+| `handle` | `(mut state, move msg, me)`: called for one message at a time |
+| `release` | `(move state)`: called once for each actor, when it ends. Only release and decline there |
+
+`me` is a `pulse.Me`, lent for one message:
+
+| Call | What it does |
+|---|---|
+| `me.start(state)` | Starts another actor and returns its address. Release it |
+| `me.address()` | The address of this actor. Release it |
+| `me.stop()` | The same as `r.stop()`, for this actor |
+
 ## Messages
 
 **`pulse.Message`** is the trait each message type implements. Its one function, `decline(move msg)`, gives up on a message that no actor will handle.
@@ -33,7 +48,7 @@ It needs `std.tasks.Tasks`.
 | `r.ask_timeout(timeout, { move reply => ... })` | The same, but gives up after about `timeout`, a `std.time.Duration` | The same, and `TimedOut` |
 | `r.stop()` | No new messages. The actor handles the queued ones, then ends | |
 | `r.share()` | Another address for the same actor | |
-| `r.release()` | Gives up an address you got from `share` or `pool.start` | |
+| `r.release()` | Gives up an address you got from `share`, `start` or `me.address()` | |
 
 The address that `spawn` hands you is only lent: don't release it.
 

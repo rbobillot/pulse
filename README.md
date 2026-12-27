@@ -106,6 +106,8 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 
 `room` is an ordinary handler, and you talk to it through the same `Ref`. The whole program is [`examples/rooms.blood`](examples/rooms.blood).
 
+**Actors can start actors**, and keep their addresses, with `pulse.pool_with`. In [`examples/split.blood`](examples/split.blood), one shares out a sum among others it starts. [Patterns](docs/patterns.md#actors-that-start-actors) shows how, and how to mix several types of actors.
+
 ## Fast
 
 <p align="center">
@@ -137,7 +139,7 @@ The last row is for 10,000 actors on 4 workers, the others are separate measurem
 | | |
 |---|---|
 | [Write an actor](docs/guide.md) | Messages, state, questions and stopping, step by step |
-| [Patterns](docs/patterns.md) | Pipelines, several tasks on one actor, thousands of actors |
+| [Patterns](docs/patterns.md) | Pipelines, several tasks on one actor, thousands of actors, actors that start actors |
 | [When things fail](docs/failures.md) | Busy and stopped actors, cancellation, crashes and deadlocks |
 | [Reference](docs/reference.md) | Every type and function |
 
@@ -148,7 +150,9 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 
 | You know | Here |
 |---|---|
-| `spawn`, `actorOf` | `pulse.spawn` for one actor, `pool.start` for many |
+| `spawn`, `actorOf` | `pulse.spawn` for one actor, `pool.start` for many, `me.start` from a handler |
+| `self()`, `context.self` | `me.address()` |
+| `terminate`, `postStop` | The `release` function of `pulse.pool_with` |
 | `Pid`, `ActorRef` | `pulse.Ref` |
 | `!`, `cast`, `tell` | `r.send(msg)`. It waits when the mailbox is full |
 | `call`, `ask` | `r.ask(...)`, or `r.ask_timeout(...)` |
@@ -165,7 +169,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 - **A handler that waits for another actor of its pool holds a worker.** If all of them wait, [nothing moves](docs/failures.md#deadlocks).
 - **An actor from `pulse.spawn` holds a thread while it waits.** For more than a few dozen, use a pool.
 - **A pool has 32 workers at most**, even if you ask for more.
-- **A state can't hold a `Ref` or a `Reply`.** Pass them in messages.
+- **An answer can't be an address.** An actor can't reply with a `Ref`, but it can [pass your message on](docs/patterns.md#several-types-of-actors).
 
 ## Contributing
 

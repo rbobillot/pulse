@@ -1,0 +1,326 @@
+namespace pulse
+
+/// What the actors of these tests can be told.
+priv enum Cell {
+    /// Start two others that do the same, `depth` times.
+    Grow { depth: u64 },
+    Keep { other: Ref<Cell> },
+    /// Keep the reply, then answer it in a later message, or stop without a word.
+    Hold { reply: Reply<u64>, pays: bool },
+    Keeps { reply: Reply<u64> },
+    Tell,
+    /// Send yourself the next one.
+    Again { left: u64 },
+    Word,
+    Quit,
+}
+
+priv impl Message for Cell {
+    fn decline(move msg: Cell) {
+        match move msg {
+            .Keep { other } => other.release(),
+            .Hold { reply, pays: _ } | .Keeps { reply } => reply.decline(),
+            .Grow { depth: _ } | .Tell | .Again { left: _ } | .Word | .Quit => (),
+        }
+    }
+}
+
+priv struct Life { others: Vec<Ref<Cell>>, held: Vec<Reply<u64>>, words: u64 }
+
+/// Every state is counted when it's made and when it's finished: the two must be equal in the end.
+priv struct Census { born: std.sync.Atomic<u64>, ended: std.sync.Atomic<u64>, words: std.sync.Atomic<u64>, turns: std.sync.Atomic<u64>, refused: std.sync.Atomic<u64> }
+priv fn new_census() -> Census {
+    Census { born: std.sync.Atomic.new<u64>(0), ended: std.sync.Atomic.new<u64>(0), words: std.sync.Atomic.new<u64>(0), turns: std.sync.Atomic.new<u64>(0), refused: std.sync.Atomic.new<u64>(0) }
+}
+priv fn new_life(c: Census) -> Life {
+    add(c.born)
+    Life { others: [], held: [], words: 0 }
+}
+
+priv fn tell(c: Census, to: Ref<Cell>, move msg: Cell) { if (try to.send(move msg)) is .Err(_) { add(c.refused) } }
+
+priv fn live(c: Census, mut life: Life, move msg: Cell, me: Me<Cell, Life>) {
+    add(c.turns)
+    match move msg {
+        .Grow { depth } => {
+            if depth > 0 {
+                for _ in 0..2 {
+                    let child = me.start(new_life(c))
+                    tell(c, child, Cell.Grow { depth: depth - 1 })
+                    life.others.push(move child)
+                }
+            }
+        },
+        .Keep { other } => life.others.push(move other),
+        .Hold { reply, pays } => {
+            life.held.push(move reply)
+            let mine = me.address()
+            tell(c, mine, Cell.Word)
+            tell(c, mine, if pays { Cell.Tell } else { Cell.Quit })
+            mine.release()
+        },
+        .Keeps { reply } => life.held.push(move reply),
+        .Tell => {
+            let held: Vec<Reply<u64>> = []
+            std.mem.swap(mut life.held, mut held)
+            for reply in move held { reply.send(life.words) }
+        },
+        .Again { left } => {
+            if left > 0 {
+                let mine = me.address()
+                tell(c, mine, Cell.Again { left: left - 1 })
+                mine.release()
+            }
+        },
+        .Word => {
+            life.words += 1
+            add(c.words)
+        },
+        .Quit => me.stop(),
+    }
+}
+
+/// Says goodbye to the others before letting go of them.
+priv fn end_life(c: Census, move life: Life) {
+    let Life { others, held, words: _ } = move life
+    for reply in move held { reply.decline() }
+    for other in move others {
+        match move other.try_send(Cell.Word) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => Message.decline(move item) }
+        other.release()
+    }
+    add(c.ended)
+}
+
+priv fn cells<R: ?Discard>(c: Census, workers: u64, capacity: u64, body: Pool<Cell, Life> -> R from { body }) -> R needs { std.tasks.Tasks } {
+    pool_with<Cell, Life, R>(workers, capacity, { mut life, move msg, me => live(c, mut life, move msg, me) }, { move life => end_life(c, move life) }, body)
+}
+
+/// The block lets go of the root at once. The tree grows all the same, then falls from the root down.
+priv fn check_tree(workers: u64, depth: u64) needs { std.tasks.Tasks } {
+    let c = new_census()
+    cells(c, workers, 4) { p =>
+        let root = p.start(new_life(c))
+        tell(c, root, Cell.Grow { depth })
+        root.release()
+    }
+    let n = (1u64 << (depth + 1)) - 1
+    assert (read(c.born), read(c.ended), read(c.refused), read(c.words)) == (n, n, 0u64, n - 1)
+}
+
+/// Two actors that hold each other's address, and one that holds its own, only end with the pool.
+priv fn check_cycle() needs { std.tasks.Tasks } {
+    let c = new_census()
+    cells(c, 2, 4) { p =>
+        let a = p.start(new_life(c))
+        let b = p.start(new_life(c))
+        let alone = p.start(new_life(c))
+        tell(c, a, Cell.Keep { other: b.share() })
+        tell(c, b, Cell.Keep { other: a.share() })
+        tell(c, alone, Cell.Keep { other: alone.share() })
+        a.release()
+        b.release()
+        alone.release()
+    }
+    assert (read(c.born), read(c.ended), read(c.refused)) == (3u64, 3u64, 0u64)
+}
+
+/// Nobody else has an address any more, but an actor can still make one while it handles a message.
+priv fn check_own_address(times: u64) needs { std.tasks.Tasks } {
+    let c = new_census()
+    cells(c, 2, 4) { p =>
+        let r = p.start(new_life(c))
+        tell(c, r, Cell.Again { left: times })
+        r.release()
+    }
+    assert (read(c.turns), read(c.ended), read(c.refused)) == (times + 1, 1u64, 0u64)
+}
+
+/// An actor that stops itself handles what it already had, and refuses the rest.
+priv fn check_quit() needs { std.tasks.Tasks } {
+    let c = new_census()
+    cells(c, 2, 4) { p =>
+        let r = p.start(new_life(c))
+        tell(c, r, Cell.Word)
+        tell(c, r, Cell.Quit)
+        while (try r.send(Cell.Word)) is .Ok(_) { }
+        r.release()
+    }
+    assert (read(c.born), read(c.ended)) == (1u64, 1u64)
+}
+
+priv fn owed(r: Ref<Cell>, pays: bool) -> Result<u64, Error> { try r.ask({ move reply => Cell.Hold { reply, pays } }) }
+
+/// A state can hold a [[Reply]] for later. If the actor ends first, `release` declines it.
+priv fn check_later() needs { std.tasks.Tasks } {
+    let c = new_census()
+    let (paid, unpaid) = cells(c, 2, 4) { p =>
+        let r = p.start(new_life(c))
+        let out = (owed(r, true), owed(r, false))
+        r.release()
+        out
+    }
+    assert paid == Result<u64, Error>.Ok(1)
+    assert unpaid == Result<u64, Error>.Err(Error.Declined)
+    assert (read(c.born), read(c.ended)) == (1u64, 1u64)
+}
+
+/// The pool is cancelled while the tree grows. Whatever each actor was doing, its state is finished.
+priv fn check_cancelled_tree() needs { std.tasks.Tasks } {
+    let c = new_census()
+    scope {
+        let here = std.tasks.scope_token()
+        pool_with<Cell, Life, ()>(3, 1, { mut life, move msg, me =>
+            if msg is .Grow { depth: 2 } { here.cancel() }
+            live(c, mut life, move msg, me)
+        }, { move life => end_life(c, move life) }) { p =>
+            let root = p.start(new_life(c))
+            tell(c, root, Cell.Grow { depth: 5 })
+            root.release()
+        }
+    }
+    assert read(c.born) == read(c.ended)
+}
+
+/// An idle actor owes an answer to someone outside. When the pool is cancelled they hear about it, even
+/// though the block still runs.
+priv fn check_cancelled_debt() needs { std.tasks.Tasks } {
+    let c = new_census()
+    let hand = std.sync.Channel.new<Ref<Cell>>(1)
+    let owes = std.sync.Latch.new(1)
+    let told = std.sync.Latch.new(1)
+    let (answer, in_time) = scope {
+        let asker = fork {
+            match try hand.recv() {
+                .Ok(r) => {
+                    let answer = try r.ask({ move reply => Cell.Keeps { reply } })
+                    told.count_down()
+                    r.release()
+                    answer
+                },
+                .Err(_) => Result<u64, Error>.Ok(0),
+            }
+        }
+        let in_time = scope {
+            let here = std.tasks.scope_token()
+            pool_with<Cell, Life, bool>(2, 4, { mut life, move msg, me =>
+                let last = msg is .Keeps { reply: _ }
+                live(c, mut life, move msg, me)
+                if last { owes.count_down() }
+            }, { move life => end_life(c, move life) }) { p =>
+                match hand.try_send(p.start(new_life(c))) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+                owes.wait()
+                here.cancel()
+                told.wait_timeout(std.time.millis(1_000))
+            }
+        }
+        (asker.join_ok(), in_time)
+    }
+    hand.close_drain { move r => r.release() }
+    assert (answer, in_time) == (Result<u64, Error>.Err(Error.Declined), true)
+    assert (read(c.born), read(c.ended)) == (1u64, 1u64)
+}
+
+/// The same, when the block has returned too. One worker leaves once the pool has closed `bell`, while the
+/// other is still in a handler, here until the asker has heard.
+priv fn check_debt_while_leaving() needs { std.tasks.Tasks } {
+    let c = new_census()
+    let hand = std.sync.Channel.new<Ref<Cell>>(1)
+    let owes = std.sync.Latch.new(1)
+    let ready = std.sync.Latch.new(2)
+    let told = std.sync.Latch.new(1)
+    let in_time = std.sync.Atomic.new<u64>(0)
+    let answer = scope {
+        let asker = fork {
+            match try hand.recv() {
+                .Ok(r) => {
+                    let answer = try r.ask({ move reply => Cell.Keeps { reply } })
+                    told.count_down()
+                    r.release()
+                    answer
+                },
+                .Err(_) => Result<u64, Error>.Ok(0),
+            }
+        }
+        scope {
+            let here = std.tasks.scope_token()
+            pool_with<Cell, Life, ()>(2, 4, { mut life, move msg, me =>
+                let stays = msg is .Word
+                let leaves = msg is .Tell
+                live(c, mut life, move msg, me)
+                if stays || leaves { ready.count_down() } else { owes.count_down() }
+                if stays && told.wait_timeout(std.time.millis(1_000)) { add(in_time) }
+                if leaves { me.pool.line.with { l => while !l.bell.is_closed() {} } }
+            }, { move life => end_life(c, move life) }) { p =>
+                match hand.try_send(p.start(new_life(c))) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+                owes.wait()
+                let stays = p.start(new_life(c))
+                tell(c, stays, Cell.Word)
+                stays.release()
+                let leaves = p.start(new_life(c))
+                tell(c, leaves, Cell.Tell)
+                leaves.release()
+                ready.wait()
+                here.cancel()
+            }
+        }
+        asker.join_ok()
+    }
+    hand.close_drain { move r => r.release() }
+    assert (answer, read(in_time)) == (Result<u64, Error>.Err(Error.Declined), 1u64)
+    assert (read(c.born), read(c.ended)) == (3u64, 3u64)
+}
+
+/// Someone outside keeps an actor busy while the pool ends, so some actors start too late to get any
+/// message. Their states are finished like the others.
+priv fn check_late_starts() needs { std.tasks.Tasks } {
+    let c = new_census()
+    let hand = std.sync.Channel.new<Ref<Cell>>(1)
+    scope {
+        let sender = fork {
+            match try hand.recv() {
+                .Ok(r) => {
+                    for _ in 0..20 { let _ = (try r.send(Cell.Grow { depth: 2 })).is_ok() }
+                    r.release()
+                },
+                .Err(_) => (),
+            }
+        }
+        cells(c, 2, 2) { p =>
+            match hand.try_send(p.start(new_life(c))) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
+        }
+        sender.join_ok()
+    }
+    hand.close_drain { move r => r.release() }
+    assert read(c.born) == read(c.ended)
+}
+
+/// Once the pool closes its actors, a new one must refuse messages: nobody may be left to handle them.
+priv fn check_born_closed() needs { std.tasks.Tasks } {
+    let c = new_census()
+    cells(c, 1, 4) { p =>
+        p.seats.with { s => close_all(s, false) }
+        let r = p.start(new_life(c))
+        tell(c, r, Cell.Word)
+        r.release()
+    }
+    assert (read(c.refused), read(c.words), read(c.ended)) == (1u64, 0u64, 1u64)
+}
+
+test "fibers: actors start actors" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_tree(3, 4) } }
+test "fibers: actors that hold each other end with the pool" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_cycle() } }
+test "fibers: an actor can always give its own address" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_own_address(20) } }
+test "fibers: an actor can stop itself" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_quit() } }
+test "fibers: an actor can answer later" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_later() } }
+test "fibers: a cancelled tree is finished" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_cancelled_tree() } }
+test "fibers: an actor started too late is finished" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_late_starts() } }
+
+test "threads: actors start actors" { provide { std.tasks.PoolTasks } { check_tree(4, 13) } }
+test "threads: actors that hold each other end with the pool" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_cycle() } } }
+test "threads: an actor can always give its own address" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_own_address(200) } } }
+test "threads: an actor can stop itself" { provide { std.tasks.PoolTasks } { for _ in 0..100 { check_quit() } } }
+test "threads: an actor can answer later" { provide { std.tasks.PoolTasks } { for _ in 0..100 { check_later() } } }
+test "threads: a cancelled tree is finished" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_cancelled_tree() } } }
+test "threads: an actor started too late is finished" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_late_starts() } } }
+test "threads: a closed pool starts closed actors" { provide { std.tasks.PoolTasks } { check_born_closed() } }
+test "threads: a cancelled pool pays its debts" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_cancelled_debt() } } }
+test "threads: a worker that leaves late still pays the debts" { provide { std.tasks.PoolTasks } { for _ in 0..10 { check_debt_while_leaving() } } }
