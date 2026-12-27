@@ -25,4 +25,18 @@ checked: f43d78e
 - News of two actors can come in either order, as two workers can each bring one.
 - A sleeping worker can't miss a ticket, because it checks `ticketed` once more after it says it's `asleep`. No test shows it: the gap is a few nanoseconds.
 
-**Measured** on 2026-12-27 against 0.2.0. A million unused actors take about 8% less memory, 169,620 KB instead of 184,040. Medians for empty messages between 10,000 actors, on the PC: 78 → 91 ns with one worker (the best runs are level), 237 → 193 with two, 84 → 85 with four.
+**Measured** on 2026-12-27 against 0.2.0, with a million actors and with empty messages between 10,000.
+
+| | 0.2.0 | Now |
+|---|---|---|
+| Unused actor, PC and Mac | 184 and 205 bytes | 168 and 189 bytes |
+| Actor after one message, PC and Mac | 250 and 268 bytes | 234 and 252 bytes |
+| A message on the PC, with 1, 2 and 4 workers | 78, 237 and 84 ns | 91, 193 and 85 ns |
+| A message on the Mac, with 2 and 4 workers | 271 and 131 ns | 258 and 119 ns |
+
+These are medians. With one worker the best runs were level on the PC, and the Mac was too noisy to tell.
+
+**What the review found.** An attack on the finished code by another model found two faults that our tests missed. Each has a test now, which failed first.
+
+- News of an actor that had already ended was lost if the watcher had no address left. It went through a ticket, and the watcher ended before that arrived. Now `me.watch` puts it in the inbox itself.
+- An actor started in a pool that was already cancelled never counted as ended, so whoever watched it could wait for ever.

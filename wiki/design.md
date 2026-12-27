@@ -48,7 +48,7 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 ## What happens in `me.watch`
 
 1. The message goes in the watcher's inbox, as a `Watch` with a number that this pool never used before.
-2. The other actor gets a `Notice`: the watcher's `Hub`, seat and number. If it had ended, step 3 happens at once.
+2. The other actor gets a `Notice`: the watcher's `Hub`, seat and number. If it had already ended, the message moves to the inbox right here, and the rest doesn't happen.
 3. When an actor ends, `end_actor` releases its state, then `tell_watcher` leaves a `Ticket` in each hub and calls a worker.
 4. `next_turn` looks for tickets first. `deliver` finds the seat, and the watch by its number, and moves the message to the inbox. If the seat has another actor by then, the number isn't there.
 
@@ -79,6 +79,8 @@ For the pool:
 | Only a turn ends an actor that has one | Its handler may still give out an address | `an actor can always give its own address` |
 | An actor started while the pool ends refuses messages | Nobody may be left to handle them | `a closed pool starts closed actors` |
 | A watch is delivered or declined, once | Someone may wait for the `Reply` in it | `a watcher that ends declines what it waited to say`, `news always finds room` |
+| Old news needs no ticket | The watcher could end before the ticket arrives | `old news reaches a watcher whose last address is gone` |
+| An actor started in a closed pool has ended | Its watcher would wait for ever | `an actor started in a cancelled pool counts as ended` |
 | The number of a watch is never used again | The next actor in the seat would get its news | `news is only for the one who watched` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |
 | A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts`, `a worker that leaves late still pays the debts` |
