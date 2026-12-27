@@ -6,7 +6,7 @@ This page builds the counter from [`examples/counter.blood`](../examples/counter
 
 ```sh
 blood new myapp && cd myapp
-blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.2.0 --caps=Scheduler
+blood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.3.0 --caps=Scheduler
 ```
 
 <!-- x-release-please-end -->
