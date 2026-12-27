@@ -2,7 +2,7 @@
 kind: record
 description: Limits of Blood that shape pulse, with how to reproduce each one and what we do instead.
 paths: [lib.blood, pool.blood, examples]
-checked: 52f8fba
+checked: 5f6ea2f
 ---
 
 # Blood issues
