@@ -158,6 +158,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 | `call`, `ask` | `r.ask(...)`, or `r.ask_timeout(...)` |
 | Selective receive, `become` | Not there: `match` on the message and your state |
 | `monitor`, `watch` | `me.watch(other, msg)` |
+| Restart after a failure | [A few lines in the handler](docs/failures.md#a-fresh-start) |
 | Supervisors, links | [Not there](#limits) |
 | Actors on other machines | Not there |
 | A goroutine that loops on a channel | What `pulse.spawn` gives you, with an end you can't forget |

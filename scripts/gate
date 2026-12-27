@@ -76,6 +76,7 @@ example bank <<<'served: 1, left: 40'
 example lobby <<<'posts in each room: (2, 1)'
 example split <<<'the sum is 500000500000'
 example desk <<<'3 visitors came, and all have left'
+example restart <<<'[1, 2, 3, 1, 2, 3, 1, 2, 3]'
 example busy <<'OUT'
 ask: it said no
 after stop, ask: it had stopped
