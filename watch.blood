@@ -13,15 +13,24 @@ namespace pulse
 /// `busy` counts the actors that have a turn coming or running, and the tickets. At 0, nothing is left
 /// to do.
 priv struct Hub {
+    // Every worker that looks for work reads these two.
+    ticketed: std.sync.Atomic<u64>,
+    /// When the first of `dues` is due.
+    next: std.sync.Atomic<u64>,
     bell: std.sync.Channel<u64>,
     quiet: std.sync.Channel<u64>,
+    tickets: std.sync.Mutex<Vec<Ticket>>,
+    last_watch: std.sync.Atomic<u64>,
+    /// What the clock will hand over.
+    dues: std.sync.Mutex<Vec<Due>>,
+    /// Until when the worker that watches the clock sleeps.
+    watched: std.sync.Atomic<u64>,
+    // Every message changes these. They're far from the first two, or each change would slow down every
+    // worker that looks.
+    ending: std.sync.Atomic<u32>,
     searching: std.sync.Atomic<u32>,
     asleep: std.sync.Atomic<u32>,
     busy: std.sync.Atomic<u64>,
-    ending: std.sync.Atomic<u32>,
-    tickets: std.sync.Mutex<Vec<Ticket>>,
-    ticketed: std.sync.Atomic<u64>,
-    last_watch: std.sync.Atomic<u64>,
 }
 
 /// Which message of which actor to deliver. `watch` is never used twice in a pool, so an actor that took
@@ -54,13 +63,15 @@ priv fn new_hub() -> std.sync.Shared<Hub> {
         tickets: std.sync.Mutex.new<Vec<Ticket>>([]),
         ticketed: std.sync.Atomic.new<u64>(0),
         last_watch: std.sync.Atomic.new<u64>(0),
+        dues: std.sync.Mutex.new<Vec<Due>>([]), next: std.sync.Atomic.new<u64>(NEVER), watched: std.sync.Atomic.new<u64>(NEVER),
     })
 }
 
 priv fn drop_hub(move hub: std.sync.Shared<Hub>) {
     std.sync.Shared.release_with<Hub>(move hub) { move h =>
-        let Hub { bell, quiet, searching: _, asleep: _, busy: _, ending: _, tickets, ticketed: _, last_watch: _ } = move h
+        let Hub { bell, quiet, searching: _, asleep: _, busy: _, ending: _, tickets, ticketed: _, last_watch: _, dues, next: _, watched: _ } = move h
         let _ = std.sync.Mutex.into_inner(move tickets)
+        let _ = std.sync.Mutex.into_inner(move dues)
         std.sync.Channel.release(move bell)
         std.sync.Channel.release(move quiet)
     }
@@ -86,6 +97,16 @@ priv fn one_done(h: Hub) {
     }
 }
 
+/// Leaves tickets that `busy` counts already.
+priv fn leave(h: Hub, new: Vec<Ticket>) {
+    h.tickets.with { mut all =>
+        for t in new { all.push(t) }
+        let _ = h.ticketed.fetch_add(new.len(), std.sync.Ordering.SeqCst)
+    }
+}
+
+priv fn next_watch(h: Hub) -> u64 { h.last_watch.fetch_add(1, std.sync.Ordering.Relaxed) }
+
 priv fn drop_notice(move n: Notice) { drop_hub(move n.hub) }
 
 /// Hands the ticket to the watcher's pool. It counts as work there, so a pool can't end in between.
@@ -93,10 +114,7 @@ priv fn tell_watcher(move n: Notice) {
     let ticket = n.ticket
     n.hub.with { h =>
         let _ = h.busy.fetch_add(1, std.sync.Ordering.SeqCst)
-        h.tickets.with { mut all =>
-            all.push(ticket)
-            let _ = h.ticketed.fetch_add(1, std.sync.Ordering.SeqCst)
-        }
+        leave(h, [ticket])
         call_worker(h)
     }
     drop_notice(move n)
@@ -115,7 +133,7 @@ pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
     move msg: M,
 ) {
     let hub = me.pool.line.with { l => l.hub.share() }
-    let id = hub.with { h => h.last_watch.fetch_add(1, std.sync.Ordering.Relaxed) }
+    let id = hub.with { h => next_watch(h) }
     let new: Option<Watch<M>> = .Some(Watch<M> { id, msg })
     me.turn.inbox.with_mutex { mut i => add_watch(mut i, mut new) }
     match move new { .Some(w) => drop_watch(move w), .None => () }

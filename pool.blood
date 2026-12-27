@@ -398,11 +398,14 @@ priv fn close_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
 }
 
 priv fn more<M: ?Discard + std.Portable + Message>(l: Line<M>) -> bool {
-    l.turns.len() > 0 || l.spilled.load(std.sync.Ordering.SeqCst) > 0 || l.hub.with { h => h.ticketed.load(std.sync.Ordering.SeqCst) > 0 }
+    l.turns.len() > 0 || l.spilled.load(std.sync.Ordering.SeqCst) > 0 || l.hub.with { h => h.ticketed.load(std.sync.Ordering.SeqCst) > 0 || is_due(h) }
 }
 
 priv fn next_turn<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(l: Line<M>, s: Seats<M, S>) -> Option<Turn<M>> {
-    l.hub.with { h => if h.ticketed.load(std.sync.Ordering.Relaxed) > 0 { deliver(l, s, h) } }
+    l.hub.with { h =>
+        if is_due(h) { hand_over(h) }
+        if h.ticketed.load(std.sync.Ordering.Relaxed) > 0 { deliver(l, s, h) }
+    }
     match move l.turns.try_recv() { .Ok(t) => return .Some(move t), .Err(_) => () }
     if l.spilled.load(std.sync.Ordering.SeqCst) == 0 { return .None }
     l.spill.with { mut turns =>
@@ -430,6 +433,7 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
     let own = share_pool(p)
     let batch: Vec<M> = []
     let searches = false
+    let slept = false
     loop {
         if std.tasks.scope_cancelled() { break }
         let turn: Option<Turn<M>> = match move next_turn(l, s) {
@@ -445,6 +449,11 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
                     searches = false
                     h.searching.store(0, std.sync.Ordering.SeqCst)
                     if more(l) { call_worker(h) }
+                    slept = true
+                }
+                if slept {
+                    slept = false
+                    pass_clock(h)
                 }
                 let me = Me<M, S> { pool: move own, turn: move t }
                 let again = run<M, S>(l, s, me, mut batch, handle, release)
@@ -461,9 +470,10 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
                 std.sync.fence(std.sync.Ordering.SeqCst)
                 let rings = true
                 if !more(l) {
-                    if (try h.bell.recv()) is .Ok(_) { searches = true } else { rings = false }
+                    match sleep(h) { .Some(rang) => searches = rang, .None => rings = false }
                 }
                 let _ = h.asleep.fetch_sub(1, std.sync.Ordering.SeqCst)
+                slept = true
                 if !rings { break }
             },
         }
