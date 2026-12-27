@@ -47,5 +47,5 @@ jobs:
           tar -xzf "$file" && echo "$PWD" >> "$GITHUB_PATH"
       - run: scripts/gate
       # Blood's checkers for data races and memory errors, on real threads.
-      - run: blood test --tsan -k threads:
-      - run: blood test --asan -k threads:
+      - run: "blood test --tsan -k threads:"
+      - run: "blood test --asan -k threads:"
