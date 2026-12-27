@@ -46,3 +46,7 @@ Thousands of actors on up to 32 workers ([decision 8](decisions/0008-the-pool.md
 ## [2026-12-27] publish | On GitHub, with the gate in CI
 
 ## [2026-12-27] release | release-please, and Conventional Commits
+
+## [2026-12-27] build | `pool_with`
+
+Actors start actors and keep addresses ([decision 9](decisions/0009-states-that-hold-addresses.md)). A review found that a cancelled pool left some askers waiting.

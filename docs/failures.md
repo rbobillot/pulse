@@ -51,7 +51,8 @@ Blood cancels a task when, for example, another branch of a `race` wins. An acto
 
 1. finishes the message it is handling;
 2. refuses new messages;
-3. declines the queued ones, so nobody waits for an answer that can't come.
+3. declines the queued ones, so nobody waits for an answer that can't come;
+4. with `pulse.pool_with`, releases its state, and the answers it still owed with it.
 
 Only a question tells its sender. A plain message that was already queued is dropped, although its `send` succeeded. When you need to know that a message was handled, make it a question.
 

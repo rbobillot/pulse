@@ -1,0 +1,84 @@
+/// Adds up the numbers from 1 to a million. An actor with too much to add starts two others for the
+/// halves, keeps the question, and answers once both parts are back. Run it: `blood run examples.split.main`
+namespace examples.split
+
+enum Msg { Sum { from: u64, to: u64, asker: Asker }, Part(u64) }
+
+/// Who wants the result: whoever asked first, or the actor that shared out the work.
+enum Asker { Outside(pulse.Reply<u64>), Parent(pulse.Ref<Msg>) }
+
+struct State { asker: Option<Asker>, missing: u64, total: u64 }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Sum { from: _, to: _, asker } => give_up(move asker),
+            .Part(_) => (),
+        }
+    }
+}
+
+fn give_up(move asker: Asker) {
+    match move asker {
+        .Outside(reply) => reply.decline(),
+        .Parent(r) => r.release(),
+    }
+}
+
+fn answer(move asker: Asker, total: u64) {
+    match move asker {
+        .Outside(reply) => reply.send(total),
+        .Parent(r) => {
+            let _ = try r.send(Msg.Part(total))
+            r.release()
+        },
+    }
+}
+
+fn new() -> State { State { asker: .None, missing: 0, total: 0 } }
+
+/// Starts an actor for one half. It answers to this one.
+fn hand_over(from: u64, to: u64, me: pulse.Me<Msg, State>) {
+    let child = me.start(new())
+    let _ = try child.send(Msg.Sum { from, to, asker: Asker.Parent(me.address()) })
+    child.release()
+}
+
+fn add(mut state: State, move msg: Msg, me: pulse.Me<Msg, State>) {
+    match move msg {
+        .Sum { from, to, asker } => {
+            if to - from < 1_000 {
+                let total: u64 = 0
+                for n in from..to { total += n }
+                answer(move asker, total)
+            } else {
+                let middle = (from + to) / 2
+                hand_over(from, middle, me)
+                hand_over(middle, to, me)
+                state.missing = 2
+                release(move std.mem.replace(mut state.asker, .Some(move asker)))
+            }
+        },
+        .Part(n) => {
+            state.total += n
+            state.missing -= 1
+            if state.missing == 0 {
+                match move std.mem.replace(mut state.asker, .None) { .Some(asker) => answer(move asker, state.total), .None => () }
+            }
+        },
+    }
+}
+
+fn release(move asker: Option<Asker>) { match move asker { .Some(a) => give_up(move a), .None => () } }
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let total = pulse.pool_with(4, 8, add, { move state => release(move state.asker) }) { pool =>
+            let first = pool.start(new())
+            let total = try first.ask({ move reply => Msg.Sum { from: 1, to: 1_000_001, asker: Asker.Outside(reply) } })
+            first.release()
+            total
+        }
+        std.sys.Stdio.eprintln("the sum is ${total?}")
+    }
+}

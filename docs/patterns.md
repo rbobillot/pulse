@@ -6,6 +6,8 @@
 | Steps that follow each other | [One actor feeds another](#one-actor-feeds-another) |
 | Work done in parallel, one result | [Several tasks, one actor](#several-tasks-one-actor) |
 | One actor per user, room or connection | [Thousands of actors](#thousands-of-actors) |
+| Work that grows, or actors that know each other | [Actors that start actors](#actors-that-start-actors) |
+| Rooms and users, orders and stocks | [Several types of actors](#several-types-of-actors) |
 | A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
 
 ## A question that carries data
@@ -101,7 +103,7 @@ fn room(mut posts: Vec<str>, move msg: Msg) {
 
 - `4` is the number of workers. `std.tasks.Tasks.width()` gives one per processor thread; above 32, pulse uses 32. `64` is the size of each mailbox.
 - Any free worker takes the next actor that has messages. So a slow room delays only itself, while another worker is free.
-- An actor's state can't hold a `Ref` or a `Reply`. Pass addresses in messages instead.
+- An actor's state can't hold a `Ref` or a `Reply`. [`pulse.pool_with`](#actors-that-start-actors) lifts that.
 - The addresses are yours: release each one. An actor nobody can reach any more ends, after its last message.
 - When the block returns, the pool waits until no actor has anything left to handle, including what they send each other. A task outside the pool that never stops sending keeps it open, so end those first.
 
@@ -109,6 +111,68 @@ fn room(mut posts: Vec<str>, move msg: Msg) {
 > A handler that waits keeps its worker. If every worker waits for an actor of the same pool, [nothing moves](failures.md#deadlocks).
 
 The whole program is [`examples/rooms.blood`](../examples/rooms.blood).
+
+## Actors that start actors
+
+`pulse.pool_with` is a pool with two more abilities. Its handler gets a third argument, `me`, and a state can hold a `Ref` or a `Reply`:
+
+| | |
+|---|---|
+| `me.start(state)` | Starts another actor of the same pool and returns its address |
+| `me.address()` | Your own address, to give to someone. Release it |
+| `me.stop()` | Stops you, once the messages already queued are handled |
+
+Here an actor has too much to add up. It starts another one for half of it, with its own address as the place to answer:
+
+```blood
+/// Starts an actor for one half. It answers to this one.
+fn hand_over(from: u64, to: u64, me: pulse.Me<Msg, State>) {
+    let child = me.start(new())
+    let _ = try child.send(Msg.Sum { from, to, asker: Asker.Parent(me.address()) })
+    child.release()
+}
+```
+
+Blood wants each `Ref` and `Reply` used, so it can't just drop a state that holds some. You say how to let go of one in a last function, called when the actor ends, however it ends:
+
+```blood
+        let total = pulse.pool_with(4, 8, add, { move state => release(move state.asker) }) { pool =>
+```
+
+> [!WARNING]
+> Only release and decline in that function. When the pool ends, the other actors already refuse messages, and waiting for one can hang.
+
+Actors that hold each other's address, or their own, never run out of addresses. They end with `stop`, or with the pool. The whole program is [`examples/split.blood`](../examples/split.blood).
+
+## Several types of actors
+
+The actors of a pool have one type of message and one type of state. For two types, use two pools: a handler can start actors in a pool from around it. Here a lobby opens a room the first time a message names it, keeps its address, and passes the message on:
+
+```blood
+struct Open { name: str, at: pulse.Ref<RoomMsg> }
+
+/// The lobby: its state is the address of every room it opened.
+fn lobby(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Say) {
+    let Say { name, what } = move msg
+    let at = 0
+    while at < open.len() && open[at].name != name { at += 1 }
+    if at == open.len() { open.push(Open { name, at: rooms.start([]) }) }
+    let _ = try open[at].at.send(move what)
+}
+
+/// When the lobby ends, it lets go of its rooms, and they end too.
+fn close(move open: Vec<Open>) { for r in move open { r.at.release() } }
+```
+
+```blood
+        let posts = pulse.pool(4, 64, room) { rooms =>
+            pulse.pool_with(1, 64, { mut open, move msg, _me => lobby(rooms, mut open, move msg) }, close) { desks =>
+                let desk = desks.start([])
+```
+
+A message can carry a question, so whoever asks through the lobby gets the answer straight from the room. The whole program is [`examples/lobby.blood`](../examples/lobby.blood).
+
+Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types that talk both ways belong in one pool, with an `enum` for the messages and one for the states.
 
 ## Read the state at the end
 
