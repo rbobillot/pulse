@@ -15,5 +15,5 @@ checked: 52f8fba
 - **Supervision.** Blocked until Blood can contain a trap ([blood-issues.md](blood-issues.md)).
 - **Pass on failures from the `spawn` block**, so that `r.send(..)?` works there. Blocked by Blood: see [blood-issues.md](blood-issues.md).
 - **`unwatch`.** Without it, a long-lived actor collects entries of watchers that ended ([decision 10](decisions/0010-news-of-actors-that-ended.md)). It could also drop those by itself.
-- **Two types of messages that hold each other's addresses.** Blood refuses them with `unsupported budget`, since `pool_with` exists. One type with many of its own is fine. The walk through our types may be shorter with fewer ways from a `Ref` to its message.
+- **Addresses of a type whose messages hold addresses.** Blood refuses A → B → anything with `unsupported budget`, since `pool_with` exists. A → A and A → B are fine. The walk through our types may be shorter with fewer ways from a `Ref` to its message.
 - **Taking back a reminder**, or a watch. An actor that sets a new one for each message collects them until they are due. The tickets of an actor that ended stay in the heap until then, too.

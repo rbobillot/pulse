@@ -67,6 +67,6 @@ A handler that catches a failure and replaces its state does all that [#8](https
 
 An actor can send itself a message for later ([decision 12](decisions/0012-reminders.md)). A ticket now knows the place of its message.
 
-## [2026-12-27] found | types that hold each other's addresses
+## [2026-12-27] found | addresses of a type whose messages hold addresses
 
-Blood refuses two types of messages that hold each other's addresses, in 0.2.0 and 0.3.0 too. It's in [the docs](../docs/failures.md#unsupported-budget-when-you-build) and the backlog.
+Blood refuses messages with the address of another type whose messages hold addresses as well, in 0.3.0 too. First we thought that the two had to hold each other's. A control that should have compiled showed that a plain chain is enough. It's in [the docs](../docs/failures.md#unsupported-budget-when-you-build) and the backlog.

@@ -23,4 +23,4 @@ checked: 52f8fba
 - **When something new can reach an actor, check every place that assumed nobody could.** An ending actor left its inbox open for a moment, which was safe for as long as only addresses led to it. News of other actors made it a crash. A test with random timing found it, and reading had not.
 - **Look for your own leftovers before you measure.** A test we had broken on purpose still ran after its time was up, and kept two cores busy for twenty minutes of benchmarks.
 - **When a struct grows and everything slows down, look at what lies next to what.** We blamed the size first, then the new check. Three variants later it was a polled field beside one that changes with every message.
-- **Try the types that users will write.** Our tests had one type of message each. Two that hold each other's addresses had never compiled with `pool_with`.
+- **Try the types that users will write.** Our tests had one type of message each. A type with the address of another, whose messages hold addresses as well, had never compiled with `pool_with`.
