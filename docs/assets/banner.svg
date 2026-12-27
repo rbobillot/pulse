@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
   <title id="t">pulse</title>
-  <desc id="d">Small actors for Blood. Messages wait in a mailbox and reach an actor one at a time, like beats of a pulse.</desc>
+  <desc id="d">Fast, lightweight actors for Blood. Messages wait in a mailbox and reach an actor one at a time, like beats of a pulse.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b0d14"/><stop offset="1" stop-color="#0f0f18"/></linearGradient>
     <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6b7d"/><stop offset="1" stop-color="#c4162f"/></linearGradient>
@@ -15,7 +15,7 @@
 
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
     <text x="196" y="204" font-size="92" font-weight="750" letter-spacing="-3" fill="#fff">pulse</text>
-    <text x="68" y="292" font-size="29" fill="#e9dfe5">Small actors for Blood.</text>
+    <text x="68" y="292" font-size="29" fill="#e9dfe5">Fast, lightweight actors for Blood.</text>
     <text x="68" y="332" font-size="21" fill="#a99aa6">Private state, a mailbox, one message at a time.</text>
   </g>
 
