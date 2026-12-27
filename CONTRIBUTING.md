@@ -32,7 +32,23 @@ Looking for something to do? The [backlog](wiki/backlog.md) lists ideas, with wh
 1. For a bug, write a test that fails first.
 2. Make the change. [To change something](wiki/changes.md) says what goes with it.
 3. Run `scripts/gate`. It has to end with `gate: green`.
-4. Say in the pull request what changes for someone who uses pulse, and why.
+4. Commit with [Conventional Commits](https://www.conventionalcommits.org/), and give the pull request a title of the same form: [see below](#commits-and-releases).
+5. Say in the pull request what changes for someone who uses pulse, and why.
+
+## Commits and releases
+
+We squash each pull request into one commit, named after its title. That title decides the next version and what the changelog says, so write it for someone who uses pulse:
+
+| Title | Next version |
+|---|---|
+| `fix: wake a sender that waits for room`, or `perf:` for speed | 0.1.0 → 0.1.1 |
+| `feat: let a state hold addresses` | 0.1.0 → 0.2.0 |
+| `feat!: rename Ref.stop`, with `!` for a change that breaks programs | 0.1.0 → 0.2.0, as long as pulse is before 1.0 |
+| `docs:`, `test:`, `refactor:`, `ci:`, `build:`, `chore:`, `style:` | No release by itself |
+
+[release-please](https://github.com/googleapis/release-please) keeps a pull request open with the next version and its changelog. Merging that one makes the release. Never change a version number or `CHANGELOG.md` by hand.
+
+## Working with an agent
 
 Working with a coding agent is fine: [AGENTS.md](AGENTS.md) is where it starts. You answer for what you send, so read it first.
 

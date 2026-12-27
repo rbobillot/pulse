@@ -27,7 +27,7 @@ All reproduced with Blood 0.0.25 on Linux x86-64, except where noted.
 
 ## A fork in a loop
 
-This is refused with `[lower] unsupported ownership: BIR ownership rule UseUninit`. Without the call to `body`, or with the forks written one after the other, it compiles. Not reported to Blood yet.
+This is refused with `[lower] unsupported ownership: BIR ownership rule UseUninit`. Without the call to `body`, or with the forks written one after the other, it compiles. Blood knows ([#569](https://github.com/anomalyco/blood/issues/569)), and a fix is open ([#723](https://github.com/anomalyco/blood/pull/723)).
 
 ```text
 fn crew<R: ?Discard>(n: u64, body: u64 -> R from { body }) -> R needs { std.tasks.Tasks } {

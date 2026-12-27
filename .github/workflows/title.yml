@@ -1,0 +1,18 @@
+name: Title
+# The title of a pull request becomes its commit on main, and release-please reads those.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  conventional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|perf|refactor|docs|test|ci|build|chore|style|revert'
+          if [[ "$TITLE" =~ ^($types)(\([a-z0-9./-]+\))?!?:\ [^\ ] ]]; then exit 0; fi
+          echo "::error::Start the title with a type, such as 'fix: wake a sender that waits' (see CONTRIBUTING.md)"
+          exit 1

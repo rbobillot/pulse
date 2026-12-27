@@ -44,3 +44,5 @@ Two designs, measured on two machines. Scheduled won ([decision 7](decisions/000
 Thousands of actors on up to 32 workers ([decision 8](decisions/0008-the-pool.md)). A `Ref` can now be used in a `fork` directly.
 
 ## [2026-12-27] publish | On GitHub, with the gate in CI
+
+## [2026-12-27] release | release-please, and Conventional Commits
