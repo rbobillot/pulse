@@ -41,7 +41,7 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 
 **No lost wakeup.** Whoever adds a turn does so, then reads `asleep`. A worker adds itself to `asleep`, then looks at the line once more. Both sides have a fence in between, so at least one sees the other.
 
-**The end.** `settle` waits until `busy` is 0. `close_all` closes the inboxes, which gives nothing new to do except what slipped in meanwhile, so `settle` runs once more. Then `bell` is closed and the workers leave. A worker that leaves while `bell` is open was cancelled: it closes every inbox and releases the idle states.
+**The end.** `settle` waits until `busy` is 0. `close_all` closes the inboxes, which gives nothing new to do except what slipped in meanwhile, so `settle` runs once more. Then `bell` is closed and the workers leave. A cancelled worker closes every inbox and releases the idle states before it leaves.
 
 **`pool_with`** is the same pool. Each worker lends its `Me` to the handler, with the current turn in it. `release` frees a state in two places: `vacate`, when an actor ends, and `empty_seats`, for those that are left. `pool` passes a `release` that does nothing.
 
@@ -68,6 +68,6 @@ For the pool:
 | Only a turn ends an actor that has one | Its handler may still give out an address | `an actor can always give its own address` |
 | An actor started while the pool ends refuses messages | Nobody may be left to handle them | `a closed pool starts closed actors` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |
-| A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts` |
+| A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts`, `a worker that leaves late still pays the debts` |
 
 Most tests exist twice, `fibers:` and `threads:`, on the same `check_` function. The fiber ones take a seed, and each seed is another order of the tasks. Cancellation is tested mostly on threads, because `scope_cancelled` doesn't see it under fibers ([blood-issues.md](blood-issues.md)).

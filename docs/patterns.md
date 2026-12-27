@@ -137,6 +137,7 @@ Blood wants each `Ref` and `Reply` used, so it can't just drop a state that hold
 
 ```blood
         let total = pulse.pool_with(4, 8, add, { move state => release(move state.asker) }) { pool =>
+            let first = pool.start(new())
 ```
 
 > [!WARNING]

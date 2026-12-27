@@ -450,8 +450,9 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
         }
     }
     for m in move batch { Message.decline(move m) }
-    // Only `end_pool` closes `bell`, so this worker was cancelled. `scope_cancelled` doesn't always say so.
-    if !l.bell.is_closed() {
+    // Was it cancelled? `scope_cancelled` never says so under fibers. An open `bell` does, as only
+    // `end_pool` closes it, but a cancelled pool closes it too.
+    if std.tasks.scope_cancelled() || !l.bell.is_closed() {
         close_all(s, true)
         empty_seats(s, release)
     }

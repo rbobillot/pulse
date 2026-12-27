@@ -20,7 +20,7 @@ checked: a9958c4
 
 **What a review changed.**
 
-- **An idle actor could owe an answer when the pool was cancelled.** Its state was released only after the block, so the asker waited, forever if the block waited for them. Now a cancelled worker releases the idle states.
+- **An idle actor could owe an answer when the pool was cancelled.** Its state was released only after the block, so the asker waited, forever if the block waited for them. Now a cancelled worker releases the idle states. The first fix missed a worker that leaves just after the pool closed `bell`, and a second review caught it.
 - **Under fibers, a cancelled pool still accepted messages**, since 0.1.0: `scope_cancelled` is always false there. Now a worker also knows it was cancelled when it leaves while `bell` is open.
 - `busy` went up just after the inbox's lock was released, so a pool could end in between. We saw no harm from it, but both now change under the lock.
 
@@ -29,6 +29,7 @@ checked: a9958c4
 - At the end of a pool, `release` can't reach the other actors: they are closed. When an actor ends earlier, it can. So we document it as a place to let go, not to talk.
 - Actors that hold each other's address stay until `stop` or the end of the pool.
 - A pool waits only for its own actors. With two pools, a message from the outer one back to the inner one can be refused at the end.
+- An actor that asks another one, which keeps the `Reply` and never answers, keeps the pool open forever. `ask_timeout` ends it.
 - An answer can't be a `Ref`: nobody would release it if the asker had given up.
 - The list of 32 forks exists twice, because Blood refuses a captured handler in a function that forks. It goes away with [the loop](../blood-issues.md#a-fork-in-a-loop).
 
