@@ -52,7 +52,7 @@ fn chat(desk: pulse.Ref<Say>) -> (u64, u64) fails { pulse.Error } {
 pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
     provide { std.tasks.PoolTasks } {
         let posts = pulse.pool(4, 64, room) { rooms =>
-            pulse.system(1, 64, { mut open: Vec<Open>, move msg: Say, _me => lobby(rooms, mut open, move msg) }, close) { desks =>
+            pulse.pool_with(1, 64, { mut open, move msg, _me => lobby(rooms, mut open, move msg) }, close) { desks =>
                 let desk = desks.start([])
                 let posts = try chat(desk)
                 desk.release()

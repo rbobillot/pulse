@@ -8,7 +8,7 @@ namespace pulse
 /// Starts actors that share a few workers. [[pool]] hands it to its block.
 pub struct Pool<M, S> { priv line: std.sync.Shared<Line<M>>, priv seats: std.sync.Shared<Seats<M, S>>, priv capacity: u64 }
 
-/// What a handler of a [[system]] gets besides the state and the message: its own actor, and the pool.
+/// What a handler of a [[pool_with]] gets besides the state and the message: its own actor, and the pool.
 /// It's lent for the time of one message.
 ///
 /// Each worker has one, and puts in it the turn it runs.
@@ -25,7 +25,7 @@ pub fn Me.address<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
     Ref<M> { to: .Door(Door<M> { inbox: me.turn.inbox.share(), seat: me.turn.seat, line: me.pool.line.share() }) }
 }
 
-/// Stops this actor, as [[Ref.stop]] does.
+/// Stops this actor, as [[Ref.stop]] does: it still handles the messages already queued.
 pub fn Me.stop<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(me: Me<M, S>) {
     let mine = me.address()
     mine.stop()
@@ -298,28 +298,24 @@ priv fn new_seats<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portab
     std.sync.Shared.new(Seats<M, S> { shelves, next: std.sync.Atomic.new<u64>(0) })
 }
 
-/// By then [[empty_seats]] has finished every state.
+/// By then [[empty_seats]] has released every state.
 priv fn drop_seats<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(move seats: std.sync.Shared<Seats<M, S>>) {
     std.sync.Shared.release_with<Seats<M, S>>(move seats) { move s =>
         let Seats { shelves, next: _ } = move s
         for shelf in move shelves {
             let Shelf { seats: on, free: _, open: _ } = move std.sync.Mutex.into_inner(move shelf)
-            for seat in move on {
-                let Seat { state, inbox } = move seat
-                match move state { .Some(other) => impossible(move other, false), .None => () }
-                match move inbox { .Some(i) => drop_inbox(move i), .None => () }
-            }
+            for seat in move on { drop_seat(move seat) }
         }
     }
 }
 
-/// Finishes the state of every actor that isn't in the middle of a turn. The seats stay, as other workers
+/// Releases the state of every actor that isn't in the middle of a turn. The seats stay, as other workers
 /// may still put a state back.
-priv fn empty_seats<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, finish: (move S) -> () from { finish }) {
+priv fn empty_seats<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, release: (move S) -> () from { release }) {
     for k in 0..SHELVES {
         let states: Vec<Option<S>> = []
         s.shelves[k].with { mut on => for at in 0..on.seats.len() { states.push(std.mem.replace(mut on.seats[at].state, .None)) } }
-        for state in move states { match move state { .Some(left) => finish(move left), .None => () } }
+        for state in move states { match move state { .Some(left) => release(move left), .None => () } }
     }
 }
 
@@ -327,25 +323,19 @@ priv fn empty_seats<M: ?Discard + std.Portable + std.Storable + Message, S: ?Dis
 /// the pool; in each case after handling what is already queued.
 pub fn Pool.start<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(p: Pool<M, S>, move state: S) -> Ref<M> {
     let inbox = new_inbox<M>(p.capacity)
-    let new: Option<S> = .Some(move state)
-    let theirs: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>> = .Some(inbox.share())
+    let new = Seat<M, S> { state: .Some(move state), inbox: .Some(inbox.share()) }
     let (seat, open) = p.seats.with { s =>
         let shelf = s.next.fetch_add(1, std.sync.Ordering.Relaxed) % SHELVES
-        s.shelves[shelf].with { mut on => (shelf + SHELVES * take_seat(mut on, mut new, mut theirs), on.open) }
+        s.shelves[shelf].with { mut on => (shelf + SHELVES * take_seat(mut on, mut new), on.open) }
     }
-    match move new { .Some(other) => impossible(move other, false), .None => () }
-    match move theirs { .Some(other) => drop_inbox(move other), .None => () }
+    drop_seat(move new)
     // The pool is ending. Its last actors take no messages, and neither does this one.
     if !open { inbox.with_mutex { mut i => i.open = false } }
     Ref<M> { to: .Door(Door<M> { inbox: move inbox, seat, line: p.line.share() }) }
 }
 
-/// Moves a state and its inbox to a free place on the shelf, and returns its position.
-priv fn take_seat<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(
-    mut on: Shelf<M, S>,
-    mut state: Option<S>,
-    mut inbox: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>>,
-) -> u64 {
+/// Swaps `new` with a free place on the shelf, and returns its position.
+priv fn take_seat<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(mut on: Shelf<M, S>, mut new: Seat<M, S>) -> u64 {
     let at = match try on.free.pop() {
         .Ok(at) => at,
         .Err(_) => {
@@ -353,10 +343,18 @@ priv fn take_seat<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
             on.seats.len() - 1
         },
     }
-    std.mem.swap(mut on.seats[at].state, mut state)
-    std.mem.swap(mut on.seats[at].inbox, mut inbox)
+    std.mem.swap(mut on.seats[at], mut new)
     at
 }
+
+priv fn release_seat<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(move seat: Seat<M, S>, release: (move S) -> () from { release }) {
+    let Seat { state, inbox } = move seat
+    match move state { .Some(left) => release(move left), .None => () }
+    match move inbox { .Some(i) => drop_inbox(move i), .None => () }
+}
+
+/// Frees a seat that has no state.
+priv fn drop_seat<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(move seat: Seat<M, S>) { release_seat(move seat, { move state => impossible(move state, false) }) }
 
 /// For a value that can't be there, but that Blood wants consumed: a free seat has no state. Traps.
 priv fn impossible<T: ?Discard>(move value: T, really: bool) requires really { impossible(move value, really) }
@@ -401,14 +399,14 @@ priv fn next_turn<M: ?Discard + std.Portable + std.Storable + Message>(l: Line<M
 }
 
 /// One worker. It ends when the pool is done, or when its task is cancelled: then it closes every inbox
-/// and finishes every idle state at once, as the pool's block may still run for long and somebody may wait
+/// and releases every idle state at once, as the pool's block may still run for long and somebody may wait
 /// for an answer. An actor in the middle of its turn is left to its own worker.
 priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(
     p: Pool<M, S>,
     l: Line<M>,
     s: Seats<M, S>,
     handle: (mut S, move M, Me<M, S>) -> () from { handle },
-    finish: (move S) -> () from { finish },
+    release: (move S) -> () from { release },
 ) -> Pool<M, S> {
     let own = share_pool(p)
     let batch: Vec<M> = []
@@ -430,7 +428,7 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
                     if more(l) { call_worker(l) }
                 }
                 let me = Me<M, S> { pool: move own, turn: move t }
-                let again = run<M, S>(l, s, me, mut batch, handle, finish)
+                let again = run<M, S>(l, s, me, mut batch, handle, release)
                 let Me { pool, turn: ran } = move me
                 own = move pool
                 if again { join_line(l, move ran) } else { drop_turn(move ran) }
@@ -455,7 +453,7 @@ priv fn work<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + 
     // Only `end_pool` closes `bell`, so this worker was cancelled. `scope_cancelled` doesn't always say so.
     if !l.bell.is_closed() {
         close_all(s, true)
-        empty_seats(s, finish)
+        empty_seats(s, release)
     }
     own
 }
@@ -473,7 +471,7 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
     me: Me<M, S>,
     mut batch: Vec<M>,
     handle: (mut S, move M, Me<M, S>) -> () from { handle },
-    finish: (move S) -> () from { finish },
+    release: (move S) -> () from { release },
 ) -> bool {
     let shelf = me.turn.seat % SHELVES
     let at = me.turn.seat / SHELVES
@@ -494,7 +492,7 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
             i.queued = left
             (left, !left && (!i.open || i.addresses == 0))
         }
-        if last { vacate<M, S>(s, shelf, at, finish) }
+        if last { vacate<M, S>(s, shelf, at, release) }
         // Stay with this actor only while no other one waits.
         if !left || more(l) || std.tasks.scope_cancelled() { break left }
     }
@@ -520,7 +518,7 @@ priv fn handle_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disc
             while (try batch.pop()) is .Ok(m) { if std.tasks.scope_cancelled() { Message.decline(move m) } else { handle(mut own, move m, me) } }
             .Some(move own)
         },
-        // Finished already, by a worker that was cancelled.
+        // Released already, by a worker that was cancelled.
         .None => {
             while (try batch.pop()) is .Ok(m) { Message.decline(move m) }
             .None
@@ -529,15 +527,13 @@ priv fn handle_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disc
 }
 
 /// Frees the state and the place of an actor that ended.
-priv fn vacate<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, shelf: u64, at: u64, finish: (move S) -> () from { finish }) {
+priv fn vacate<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, shelf: u64, at: u64, release: (move S) -> () from { release }) {
     let gone = Seat<M, S> { state: .None, inbox: .None }
     s.shelves[shelf].with { mut on =>
         std.mem.swap(mut on.seats[at], mut gone)
         on.free.push(at)
     }
-    let Seat { state, inbox } = move gone
-    match move state { .Some(left) => finish(move left), .None => () }
-    match move inbox { .Some(i) => drop_inbox(move i), .None => () }
+    release_seat(move gone, release)
 }
 
 priv fn share_pool<M: ?Discard + std.Portable + Message, S: ?Discard + std.Portable>(p: Pool<M, S>) -> Pool<M, S> {
@@ -556,10 +552,10 @@ priv fn enlist<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard 
     workers: u64,
     p: Pool<M, S>,
     handle: (mut S, move M, Me<M, S>) -> () from { handle },
-    finish: (move S) -> () from { finish },
+    release: (move S) -> () from { release },
 ) {
     if n < workers {
-        let own = p.line.with { l => p.seats.with { s => work<M, S>(p, l, s, handle, finish) } }
+        let own = p.line.with { l => p.seats.with { s => work<M, S>(p, l, s, handle, release) } }
         drop_pool<M, S>(move own)
     }
 }
@@ -587,21 +583,22 @@ priv fn end_pool<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discar
 
 /// Leaves nothing in a pool whose workers have gone. Only a cancelled one still has messages or turns,
 /// and an address that outlives it mustn't keep them.
-priv fn clear_pool<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(p: Pool<M, S>, finish: (move S) -> () from { finish }) {
+priv fn clear_pool<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(p: Pool<M, S>, release: (move S) -> () from { release }) {
     p.seats.with { s => close_all(s, true) }
     p.line.with { l => while next_turn(l) is .Some(turn) { drop_turn(move turn) } }
-    p.seats.with { s => empty_seats(s, finish) }
+    p.seats.with { s => empty_seats(s, release) }
 }
 
 /// Runs `workers` tasks, 32 at most, that share all the actors `body` starts. `std.tasks.Tasks.width()`
 /// is a good number. When `body` returns, the pool waits until every actor has handled its messages,
-/// including those actors send each other, then ends them all. Returns `body`'s result.
+/// including those its actors send each other, then ends them all. Returns `body`'s result.
 ///
-/// So a task outside the pool that never stops sending keeps it open: end those tasks first.
+/// So a task outside the pool that never stops sending keeps it open: end those tasks first. But it only
+/// waits for its own actors: one that expects news from another pool ends without it.
 ///
 /// `handle` is the same function you would give [[spawn]], and `capacity` bounds each mailbox. One actor
 /// handles one message at a time, on whichever worker is free, so a slow one doesn't delay the others.
-/// A state can't hold a [[Ref]] or a [[Reply]]: pass those in messages.
+/// For states that hold a [[Ref]] or a [[Reply]], use [[pool_with]].
 ///
 /// But a handler that waits, in [[Ref.ask]] or for room in a full mailbox, keeps its worker: when all
 /// the workers wait for each other's actors, nothing moves.
@@ -635,15 +632,15 @@ pub fn pool<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable
     result
 }
 
-/// A [[pool]] whose actors can start others and keep addresses.
+/// A [[pool]] whose actors can start others, and keep a [[Ref]] or a [[Reply]] in their state.
 ///
-/// `handle` also gets [[Me]]. `finish` frees a state when its actor ends, whatever ended it: release
-/// each [[Ref]] the state holds.
-pub fn system<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable, R: ?Discard>(
+/// `handle` also gets [[Me]]. `release` frees the state of an actor that ended, however it ended. Only
+/// release and decline there: the other actors may be gone, and waiting for one can hang.
+pub fn pool_with<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable, R: ?Discard>(
     workers: u64,
     capacity: u64,
     handle: (mut S, move M, Me<M, S>) -> () from { handle },
-    finish: (move S) -> () from { finish },
+    release: (move S) -> () from { release },
     body: Pool<M, S> -> R from { body },
 ) -> R needs { std.tasks.Tasks } requires workers > 0 && capacity > 0 {
     let own = Pool<M, S> { line: new_line<M>(), seats: new_seats<M, S>(), capacity }
@@ -651,19 +648,19 @@ pub fn system<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard +
         // Written out because Blood can't compile a `fork` in a loop before a call to `body`
         // (wiki/blood-issues.md). The ones past `workers` return at once.
         let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = [
-            fork { enlist<M, S>(0, workers, own, handle, finish) }, fork { enlist<M, S>(1, workers, own, handle, finish) }, fork { enlist<M, S>(2, workers, own, handle, finish) }, fork { enlist<M, S>(3, workers, own, handle, finish) },
-            fork { enlist<M, S>(4, workers, own, handle, finish) }, fork { enlist<M, S>(5, workers, own, handle, finish) }, fork { enlist<M, S>(6, workers, own, handle, finish) }, fork { enlist<M, S>(7, workers, own, handle, finish) },
-            fork { enlist<M, S>(8, workers, own, handle, finish) }, fork { enlist<M, S>(9, workers, own, handle, finish) }, fork { enlist<M, S>(10, workers, own, handle, finish) }, fork { enlist<M, S>(11, workers, own, handle, finish) },
-            fork { enlist<M, S>(12, workers, own, handle, finish) }, fork { enlist<M, S>(13, workers, own, handle, finish) }, fork { enlist<M, S>(14, workers, own, handle, finish) }, fork { enlist<M, S>(15, workers, own, handle, finish) },
-            fork { enlist<M, S>(16, workers, own, handle, finish) }, fork { enlist<M, S>(17, workers, own, handle, finish) }, fork { enlist<M, S>(18, workers, own, handle, finish) }, fork { enlist<M, S>(19, workers, own, handle, finish) },
-            fork { enlist<M, S>(20, workers, own, handle, finish) }, fork { enlist<M, S>(21, workers, own, handle, finish) }, fork { enlist<M, S>(22, workers, own, handle, finish) }, fork { enlist<M, S>(23, workers, own, handle, finish) },
-            fork { enlist<M, S>(24, workers, own, handle, finish) }, fork { enlist<M, S>(25, workers, own, handle, finish) }, fork { enlist<M, S>(26, workers, own, handle, finish) }, fork { enlist<M, S>(27, workers, own, handle, finish) },
-            fork { enlist<M, S>(28, workers, own, handle, finish) }, fork { enlist<M, S>(29, workers, own, handle, finish) }, fork { enlist<M, S>(30, workers, own, handle, finish) }, fork { enlist<M, S>(31, workers, own, handle, finish) },
+            fork { enlist<M, S>(0, workers, own, handle, release) }, fork { enlist<M, S>(1, workers, own, handle, release) }, fork { enlist<M, S>(2, workers, own, handle, release) }, fork { enlist<M, S>(3, workers, own, handle, release) },
+            fork { enlist<M, S>(4, workers, own, handle, release) }, fork { enlist<M, S>(5, workers, own, handle, release) }, fork { enlist<M, S>(6, workers, own, handle, release) }, fork { enlist<M, S>(7, workers, own, handle, release) },
+            fork { enlist<M, S>(8, workers, own, handle, release) }, fork { enlist<M, S>(9, workers, own, handle, release) }, fork { enlist<M, S>(10, workers, own, handle, release) }, fork { enlist<M, S>(11, workers, own, handle, release) },
+            fork { enlist<M, S>(12, workers, own, handle, release) }, fork { enlist<M, S>(13, workers, own, handle, release) }, fork { enlist<M, S>(14, workers, own, handle, release) }, fork { enlist<M, S>(15, workers, own, handle, release) },
+            fork { enlist<M, S>(16, workers, own, handle, release) }, fork { enlist<M, S>(17, workers, own, handle, release) }, fork { enlist<M, S>(18, workers, own, handle, release) }, fork { enlist<M, S>(19, workers, own, handle, release) },
+            fork { enlist<M, S>(20, workers, own, handle, release) }, fork { enlist<M, S>(21, workers, own, handle, release) }, fork { enlist<M, S>(22, workers, own, handle, release) }, fork { enlist<M, S>(23, workers, own, handle, release) },
+            fork { enlist<M, S>(24, workers, own, handle, release) }, fork { enlist<M, S>(25, workers, own, handle, release) }, fork { enlist<M, S>(26, workers, own, handle, release) }, fork { enlist<M, S>(27, workers, own, handle, release) },
+            fork { enlist<M, S>(28, workers, own, handle, release) }, fork { enlist<M, S>(29, workers, own, handle, release) }, fork { enlist<M, S>(30, workers, own, handle, release) }, fork { enlist<M, S>(31, workers, own, handle, release) },
         ]
         let result = body(own)
         end_pool(own)
         for worker in move crew { worker.join_ok() }
-        clear_pool<M, S>(own, finish)
+        clear_pool<M, S>(own, release)
         result
     }
     drop_pool<M, S>(move own)

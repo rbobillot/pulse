@@ -92,7 +92,7 @@ priv fn end_life(c: Census, move life: Life) {
 }
 
 priv fn cells<R: ?Discard>(c: Census, workers: u64, capacity: u64, body: Pool<Cell, Life> -> R from { body }) -> R needs { std.tasks.Tasks } {
-    system<Cell, Life, R>(workers, capacity, { mut life, move msg, me => live(c, mut life, move msg, me) }, { move life => end_life(c, move life) }, body)
+    pool_with<Cell, Life, R>(workers, capacity, { mut life, move msg, me => live(c, mut life, move msg, me) }, { move life => end_life(c, move life) }, body)
 }
 
 /// The block lets go of the root at once. The tree grows all the same, then falls from the root down.
@@ -150,7 +150,7 @@ priv fn check_quit() needs { std.tasks.Tasks } {
 
 priv fn owed(r: Ref<Cell>, pays: bool) -> Result<u64, Error> { try r.ask({ move reply => Cell.Hold { reply, pays } }) }
 
-/// A state can hold a [[Reply]] for later. If the actor ends first, `finish` declines it.
+/// A state can hold a [[Reply]] for later. If the actor ends first, `release` declines it.
 priv fn check_later() needs { std.tasks.Tasks } {
     let c = new_census()
     let (paid, unpaid) = cells(c, 2, 4) { p =>
@@ -169,7 +169,7 @@ priv fn check_cancelled_tree() needs { std.tasks.Tasks } {
     let c = new_census()
     scope {
         let here = std.tasks.scope_token()
-        system<Cell, Life, ()>(3, 1, { mut life, move msg, me =>
+        pool_with<Cell, Life, ()>(3, 1, { mut life, move msg, me =>
             if msg is .Grow { depth: 2 } { here.cancel() }
             live(c, mut life, move msg, me)
         }, { move life => end_life(c, move life) }) { p =>
@@ -202,7 +202,7 @@ priv fn check_cancelled_debt() needs { std.tasks.Tasks } {
         }
         let in_time = scope {
             let here = std.tasks.scope_token()
-            system<Cell, Life, bool>(2, 4, { mut life, move msg, me =>
+            pool_with<Cell, Life, bool>(2, 4, { mut life, move msg, me =>
                 let last = msg is .Keeps { reply: _ }
                 live(c, mut life, move msg, me)
                 if last { owes.count_down() }
@@ -272,4 +272,4 @@ test "threads: an actor can answer later" { provide { std.tasks.PoolTasks } { fo
 test "threads: a cancelled tree is finished" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_cancelled_tree() } } }
 test "threads: an actor started too late is finished" { provide { std.tasks.PoolTasks } { for _ in 0..200 { check_late_starts() } } }
 test "threads: a closed pool starts closed actors" { provide { std.tasks.PoolTasks } { check_born_closed() } }
-test "threads: a cancelled system pays its debts" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_cancelled_debt() } } }
+test "threads: a cancelled pool pays its debts" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_cancelled_debt() } } }
