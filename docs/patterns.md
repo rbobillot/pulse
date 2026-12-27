@@ -202,6 +202,50 @@ The addresses are in a `Vec`, because a `Map` can't hold a `Ref`. With many room
 
 Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types that talk both ways belong in one pool, with an `enum` for the messages and one for the states.
 
+## Find an actor by name
+
+`ask_ref` is an `ask` whose answer is an address. So one actor can keep the names, and you talk to the others directly. Here a directory opens a room the first time somebody asks for it, and forgets it once it closed:
+
+```blood
+fn directory(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Find, me: pulse.Me<Find, Vec<Open>>) {
+    match move msg {
+        .Room { name, reply } => {
+            let at = place(open, name)
+            if at == open.len() {
+                let new = rooms.start([])
+                me.watch(new, Find.Closed(name.clone()))
+                open.push(Open { name, at: new })
+            }
+            reply.send(open[at].at.share())
+        },
+        .Closed(name) => match move (try open.swap_remove(place(open, name))) {
+            .Ok(Open { name: _, at }) => at.release(),
+            .Err(_) => (),
+        },
+    }
+}
+```
+
+What you get is yours to release:
+
+```blood
+/// Posts in the room called `name`, and returns how many posts it has.
+fn post(desk: pulse.Ref<Find>, name: str, move text: str) -> u64 fails { pulse.Error } {
+    let r = desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
+    defer r.release()
+    r.send(RoomMsg.Post(text))?
+    r.ask({ move reply => RoomMsg.Count(reply) })?
+}
+```
+
+- `reply` is a `pulse.RefReply<RoomMsg>`. Like every reply, it must be used exactly once, with `send` or `decline`.
+- `send` gives the address away. To keep it too, send a `share()`.
+- For a moment after a room closed, the directory still gives out its old address. Sending there fails with `Stopped`: ask again.
+- If your task is cancelled while you wait, the address is released for you.
+- The messages of the actors you look up [can't hold addresses themselves](failures.md#unsupported-budget-when-you-build).
+
+With [the lobby](#several-types-of-actors), every message goes through one actor. Here only the first one does. The whole program is [`examples/directory.blood`](../examples/directory.blood).
+
 ## Know when an actor ends
 
 `me.watch(other, msg)` sends you `msg` when another actor ends, whether it stopped, lost its last address or was cancelled. You write the message in advance, so it can say who it was about. Here a front desk counts who is inside. Visitors don't have to say goodbye:

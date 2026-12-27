@@ -1,7 +1,7 @@
 ---
 kind: module
 description: How spawn, ask and the pool work inside, and the invariants a change must keep.
-paths: [lib.blood, lib_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood]
+paths: [lib.blood, lib_tests.blood, ref_reply_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood]
 checked: 52f8fba
 ---
 
@@ -26,6 +26,8 @@ A `Ref` wraps a `Way` to its actor: a `Sink`, the sending end of a mailbox, or t
 3. `fill_slot` stores the answer, then swaps `state` to `ANSWERED`. Only if it was `ASLEEP` does it call `wake`, which costs a system call.
 
 The swap decides who came first. If the asker's change to `ASLEEP` fails, the answer is there. If it succeeds, the swap sees it and wakes the asker. `wake` stays set, so a wakeup just before the sleep isn't lost. [Decision 6](decisions/0006-answers-without-sleeping.md) has the reasons and the numbers.
+
+`ask_ref` does the same for an address. `drop_slot` gets a function that frees an answer nobody took: nothing to do for `ask`, `release` for `ask_ref`.
 
 ## What happens in a pool
 

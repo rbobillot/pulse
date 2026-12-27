@@ -7,8 +7,7 @@ checked: 52f8fba
 
 # Backlog
 
-- **An answer that is an address.** "Give me the room called blood" can't be asked: a `Reply<Ref<M>>` doesn't compile, because an answer is dropped when the asker gave up. It would need a way to release it, as `Message.decline` does for messages.
-- **What conventional actor systems have**: names ([#10](https://github.com/rbobillot/pulse/issues/10)). A workflow engine could come after ([#11](https://github.com/rbobillot/pulse/issues/11)).
+- **A workflow engine** on top of pulse ([#11](https://github.com/rbobillot/pulse/issues/11)). Only an idea.
 - **More than 32 workers**, and no forks written out by hand, once Blood compiles a `fork` in a loop ([blood-issues.md](blood-issues.md#a-fork-in-a-loop)). Try again when blood#723 is released.
 - **Notice a pool where every worker waits.** It hangs today, as [documented](../docs/failures.md#deadlocks). The likeliest way there is many children answering one parent: with 4 workers and a mailbox of 8, eleven children were fine and twelve hung nearly every time.
 - **Find out why the speed of `send` varies** from 13 to 50 ns between programs with the same source, and got slower with decision 6 ([decision 6](decisions/0006-answers-without-sleeping.md)).

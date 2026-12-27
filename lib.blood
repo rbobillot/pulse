@@ -240,7 +240,7 @@ priv fn fill_slot<T: ?Discard + std.Portable + std.Storable>(
 
 /// Wakes the asker if it sleeps. Returns what was there before: nothing, but Blood can't know that.
 ///
-/// On its own because Blood 0.0.25 refuses to call `free` after `slot.with` in one function.
+/// On its own because Blood 0.0.25 refuses to pass `final` to a callback after a block has changed it.
 priv fn put_answer<T: ?Discard + std.Portable + std.Storable>(slot: std.sync.Shared<Slot<T>>, move answer: Option<T>) -> Option<T> {
     let final = move answer
     slot.with { s =>
