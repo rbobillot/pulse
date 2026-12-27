@@ -9,7 +9,7 @@ checked: 52f8fba
 
 Updated 2026-12-27. Public at <https://github.com/rbobillot/pulse>. release-please makes the [releases](../CONTRIBUTING.md#commits-and-releases). The license is MIT.
 
-**Works.** `spawn` for one actor, `pool` for thousands, and `pool_with` for actors that start others and keep addresses, all with the same `Ref`, on Blood 0.0.25. The tests cover fibers, under many task orders, and real threads. CI runs the gate, the race checker and the memory checker on Linux x86-64 and on macOS with Apple silicon.
+**Works.** `spawn` for one actor, `pool` for thousands, and `pool_with` for actors that start others, keep addresses and watch each other, all with the same `Ref`, on Blood 0.0.25. The tests cover fibers, under many task orders, and real threads. CI runs the gate, the race checker and the memory checker on Linux x86-64 and on macOS with Apple silicon.
 
 **Not verified:**
 

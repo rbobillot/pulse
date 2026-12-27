@@ -106,7 +106,7 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 
 `room` is an ordinary handler, and you talk to it through the same `Ref`. The whole program is [`examples/rooms.blood`](examples/rooms.blood).
 
-**Actors can start actors**, and keep their addresses, with `pulse.pool_with`. In [`examples/split.blood`](examples/split.blood), one shares out a sum among others it starts. [Patterns](docs/patterns.md#actors-that-start-actors) shows how, and how to mix several types of actors.
+**Actors can start actors**, and keep their addresses, with `pulse.pool_with`. In [`examples/split.blood`](examples/split.blood), one shares out a sum among others it starts. [Patterns](docs/patterns.md#actors-that-start-actors) shows how, how to mix several types of actors, and [how one learns that another ended](docs/patterns.md#know-when-an-actor-ends).
 
 ## Fast
 
@@ -119,7 +119,7 @@ One actor per room, user or connection? Start them in a pool. They share a few w
 | Send a message | 13-34 ns | 47-61 ns |
 | Ask, and get the answer | 0.2 µs | 0.3 µs |
 | Start an actor in a pool | 24-48 ns | 0.2 µs |
-| Memory of an actor in a pool, before its first message | 205 bytes | 177 bytes |
+| Memory of an actor in a pool, before its first message | 189 bytes | 168 bytes |
 | 99% of answers arrive within, next to an actor stuck for 1 ms | 0.5-1.2 µs | 1.1-4.5 µs |
 
 The last row is for 10,000 actors on 4 workers, the others are separate measurements. Try it on your machine: `blood build bench.crowd.main -o crowd && ./crowd`. How we measured, and what didn't work, is in decisions [6](wiki/decisions/0006-answers-without-sleeping.md) and [8](wiki/decisions/0008-the-pool.md).
@@ -157,6 +157,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 | `!`, `cast`, `tell` | `r.send(msg)`. It waits when the mailbox is full |
 | `call`, `ask` | `r.ask(...)`, or `r.ask_timeout(...)` |
 | Selective receive, `become` | Not there: `match` on the message and your state |
+| `monitor`, `watch` | `me.watch(other, msg)` |
 | Supervisors, links | [Not there](#limits) |
 | Actors on other machines | Not there |
 | A goroutine that loops on a channel | What `pulse.spawn` gives you, with an end you can't forget |

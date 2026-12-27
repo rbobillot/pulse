@@ -50,3 +50,11 @@ Thousands of actors on up to 32 workers ([decision 8](decisions/0008-the-pool.md
 ## [2026-12-27] build | `pool_with`
 
 Actors start actors and keep addresses ([decision 9](decisions/0009-states-that-hold-addresses.md)). A review found that a cancelled pool left some askers waiting.
+
+## [2026-12-27] build | `me.watch`
+
+An actor hears when another one ends ([decision 10](decisions/0010-news-of-actors-that-ended.md)). The inbox got smaller on the way.
+
+## [2026-12-27] tests | `closes_soon` waits by time
+
+It counted tries, and failed once on a busy machine: a cancelled actor took up to 189 ms to close, in 0.2.0 too.

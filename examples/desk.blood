@@ -1,0 +1,64 @@
+/// A front desk closes once every visitor has left. Visitors don't say goodbye: the desk watches them,
+/// and hears when they end. Run it: `blood run examples.desk.main`
+namespace examples.desk
+
+enum Msg { Arrived(pulse.Ref<Visit>), Left, Close(pulse.Reply<u64>) }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Arrived(visitor) => visitor.release(),
+            .Left => (),
+            .Close(reply) => reply.decline(),
+        }
+    }
+}
+
+struct Desk { inside: u64, came: u64, closing: Vec<pulse.Reply<u64>> }
+
+fn desk(mut d: Desk, move msg: Msg, me: pulse.Me<Msg, Desk>) {
+    match move msg {
+        .Arrived(visitor) => {
+            me.watch(visitor, Msg.Left)
+            visitor.release()
+            d.inside += 1
+            d.came += 1
+        },
+        .Left => d.inside -= 1,
+        .Close(reply) => d.closing.push(move reply),
+    }
+    if d.inside == 0 { while (try d.closing.pop()) is .Ok(reply) { reply.send(d.came) } }
+}
+
+fn go_home(move d: Desk) { for reply in move d.closing { reply.decline() } }
+
+/// A visitor walks through some rooms, then leaves.
+struct Visit { rooms: u64 }
+
+impl pulse.Message for Visit { fn decline(move _msg: Visit) {} }
+
+fn walk(mut seen: u64, move visit: Visit) { seen += visit.rooms }
+
+fn day(at: pulse.Ref<Msg>, visitors: pulse.Pool<Visit, u64>) -> u64 fails { pulse.Error } {
+    for n in 1..4u64 {
+        let visitor = visitors.start(0)
+        defer visitor.release()
+        at.send(Msg.Arrived(visitor.share()))?
+        visitor.send(Visit { rooms: n })?
+    }
+    at.ask({ move reply => Msg.Close(reply) })?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let came = pulse.pool(2, 8, walk) { visitors =>
+            pulse.pool_with(1, 8, desk, go_home) { desks =>
+                let at = desks.start(Desk { inside: 0, came: 0, closing: [] })
+                let came = try day(at, visitors)
+                at.release()
+                came
+            }
+        }
+        std.sys.Stdio.eprintln("${came?} visitors came, and all have left")
+    }
+}

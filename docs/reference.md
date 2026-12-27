@@ -1,6 +1,6 @@
 # Reference
 
-`spawn`, `Ref`, `Reply` and `Error` are in [`lib.blood`](../lib.blood), the pool in [`pool.blood`](../pool.blood). For the exact signatures of the version you have, run `blood map pulse --docs`.
+`spawn`, `Ref`, `Reply` and `Error` are in [`lib.blood`](../lib.blood), the pool in [`pool.blood`](../pool.blood), and `me.watch` in [`watch.blood`](../watch.blood). For the exact signatures of the version you have, run `blood map pulse --docs`.
 
 ## Start an actor
 
@@ -33,6 +33,7 @@ It needs `std.tasks.Tasks`.
 | `me.start(state)` | Starts another actor and returns its address. Release it |
 | `me.address()` | The address of this actor. Release it |
 | `me.stop()` | The same as `r.stop()`, for this actor |
+| `me.watch(other, msg)` | Sends `msg` to this actor when `other`'s ends, or at once if it already did. `other` is any `pulse.Ref` |
 
 ## Messages
 

@@ -16,7 +16,7 @@ pub trait Message {
 pub struct Ref<M> { priv to: Way<M> }
 
 /// An actor of its own, from [[spawn]], or one of a [[pool]].
-priv enum Way<M> { Sink(std.sync.Sink<M>), Door(Door<M>) }
+priv enum Way<M> { Sink { mailbox: std.sync.Sink<M>, end: std.sync.Shared<std.sync.Mutex<End>> }, Door(Door<M>) }
 
 /// The right to answer one question, once. It's linear, so a handler can't drop one by accident:
 /// it has to answer, decline, or pass it on in another message.
@@ -53,7 +53,7 @@ pub enum Error {
 /// Queues `msg`, waiting while the mailbox is full. Declines `msg` if it can't be queued.
 pub fn Ref.send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>, move msg: M) fails { Error } {
     let sent = match r.to {
-        .Sink(sink) => sink.send(move msg),
+        .Sink { mailbox, end: _ } => mailbox.send(move msg),
         .Door(door) => door_send(door, move msg),
     }
     match move sent {
@@ -72,7 +72,7 @@ pub fn Ref.send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>, 
 /// Queues `msg` only if there's room right now; otherwise hands it back in `.Full` or `.Closed`.
 pub fn Ref.try_send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>, move msg: M) -> Result<(), std.sync.SendError<M>> {
     match r.to {
-        .Sink(sink) => sink.try_send(move msg),
+        .Sink { mailbox, end: _ } => mailbox.try_send(move msg),
         .Door(door) => door_try_send(door, move msg),
     }
 }
@@ -80,7 +80,7 @@ pub fn Ref.try_send<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<
 /// Asks the actor to stop: it takes no new messages, handles those already queued, then ends.
 pub fn Ref.stop<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>) {
     match r.to {
-        .Sink(sink) => sink.close(),
+        .Sink { mailbox, end: _ } => mailbox.close(),
         .Door(door) => door_close(door),
     }
 }
@@ -88,7 +88,7 @@ pub fn Ref.stop<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>) 
 /// Another address for the same actor, to give to someone else. Release each one.
 pub fn Ref.share<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>) -> Ref<M> {
     match r.to {
-        .Sink(sink) => Ref<M> { to: .Sink(sink.share()) },
+        .Sink { mailbox, end } => Ref<M> { to: .Sink { mailbox: mailbox.share(), end: end.share() } },
         .Door(door) => Ref<M> { to: .Door(door_share(door)) },
     }
 }
@@ -96,7 +96,10 @@ pub fn Ref.share<M: ?Discard + std.Portable + std.Storable + Message>(r: Ref<M>)
 pub fn Ref.release<M: ?Discard + std.Portable + std.Storable + Message>(move r: Ref<M>) {
     let Ref { to } = move r
     match move to {
-        .Sink(sink) => std.sync.Sink.release(move sink),
+        .Sink { mailbox, end } => {
+            std.sync.Sink.release(move mailbox)
+            std.sync.Shared.release_mutex_with(move end) { move e => for n in move e.notices { drop_notice(move n) } }
+        },
         .Door(door) => door_release(move door),
     }
 }
@@ -242,6 +245,7 @@ priv fn cancelled_or(why: Error) -> Error { if std.tasks.scope_cancelled() { Err
 priv fn drive<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable>(
     mailbox: std.sync.Channel<M>,
     seat: std.sync.Channel<S>,
+    end: std.sync.Shared<std.sync.Mutex<End>>,
     handle: (mut S, move M) -> () from { handle },
 ) {
     if seat.try_recv() is .Ok(state) {
@@ -249,6 +253,7 @@ priv fn drive<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portab
     }
     mailbox.close()
     while mailbox.try_recv() is .Ok(msg) { Message.decline(move msg) }
+    tell_watchers(move end.with_mutex { mut e => close_end(mut e) })
 }
 
 /// Runs an actor on its own task while `body` talks to it, then stops it and waits for it to handle
@@ -256,8 +261,8 @@ priv fn drive<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portab
 ///
 /// `handle` gets the actor's state and one message at a time, and may use any service its caller
 /// has. The state can't hold a [[Ref]] or a [[Reply]], but with [[pool_with]] it can. `capacity` bounds
-/// the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects every message you sent before. If the surrounding task is cancelled, messages still queued are
-/// declined instead of handled.
+/// the mailbox. To read the state, [[Ref.ask]] for it: the answer reflects every message you sent before.
+/// If the surrounding task is cancelled, messages still queued are declined instead of handled.
 pub fn spawn<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portable, R: ?Discard>(
     move state: S,
     capacity: u64,
@@ -265,16 +270,20 @@ pub fn spawn<M: ?Discard + std.Portable + std.Storable + Message, S: std.Portabl
     body: Ref<M> -> R from { body },
 ) -> R needs { std.tasks.Tasks } requires capacity > 0 {
     let mailbox = std.sync.Channel.new<M>(capacity)
-    let address = Ref<M> { to: .Sink(mailbox.sink()) }
+    let end = std.sync.Shared.new_mutex(End { ended: false, notices: [] })
+    let address = Ref<M> { to: .Sink { mailbox: mailbox.sink(), end: end.share() } }
     let seat = std.sync.Channel.new<S>(1)
     let _ = seat.try_send(move state)
     let result = scope {
-        let task = fork { drive<M, S>(mailbox, seat, handle) }
+        let task = fork { drive<M, S>(mailbox, seat, end, handle) }
         let result = body(address)
         mailbox.close()
         task.join_ok()
         result
     }
+    // For a task that never ran.
+    tell_watchers(move end.with_mutex { mut e => close_end(mut e) })
+    std.sync.Shared.release_mutex_with(move end) { move e => for n in move e.notices { drop_notice(move n) } }
     Ref.release(move address)
     seat.release()
     for left in move std.sync.Channel.into_vec(move mailbox) { Message.decline(move left) }

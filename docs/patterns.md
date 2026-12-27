@@ -8,6 +8,7 @@
 | One actor per user, room or connection | [Thousands of actors](#thousands-of-actors) |
 | Work that grows, or actors that know each other | [Actors that start actors](#actors-that-start-actors) |
 | Rooms and users, orders and stocks | [Several types of actors](#several-types-of-actors) |
+| Someone leaves, or a job is over | [Know when an actor ends](#know-when-an-actor-ends) |
 | A final result to read | [Read the state at the end](#read-the-state-at-the-end) |
 
 ## A question that carries data
@@ -199,6 +200,28 @@ fn posts_in(desk: pulse.Ref<Say>, name: str) -> u64 fails { pulse.Error } {
 The addresses are in a `Vec`, because a `Map` can't hold a `Ref`. With many rooms, keep their positions in a `Map`. The whole program is [`examples/lobby.blood`](../examples/lobby.blood).
 
 Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types that talk both ways belong in one pool, with an `enum` for the messages and one for the states.
+
+## Know when an actor ends
+
+`me.watch(other, msg)` sends you `msg` when another actor ends, whether it stopped, lost its last address or was cancelled. You write the message in advance, so it can say who it was about. Here a front desk counts who is inside. Visitors don't have to say goodbye:
+
+```blood
+        .Arrived(visitor) => {
+            me.watch(visitor, Msg.Left)
+            visitor.release()
+            d.inside += 1
+            d.came += 1
+        },
+        .Left => d.inside -= 1,
+```
+
+- The two can have different types of messages, and be in different pools. An actor from `pulse.spawn` can be watched too.
+- If the other one had already ended, the message comes at once.
+- It comes after everything the other one sent you, and gets in even when your mailbox is full.
+- Watching keeps nobody alive. An actor whose last address is released ends, and gets no more news. To wait for some, keep `me.address()` in your state, and let go of it later.
+- Don't put `other`'s address in `msg`: the message waits with it, so `other` can't end by losing its last one. Use a name or a number.
+
+The whole program is [`examples/desk.blood`](../examples/desk.blood).
 
 ## Read the state at the end
 

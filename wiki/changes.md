@@ -1,7 +1,7 @@
 ---
 kind: guide
 description: Recipes. For each common kind of change, what must change with it and what proves it.
-paths: [lib.blood, pool.blood, examples, docs, scripts/gate, bench]
+paths: [lib.blood, pool.blood, watch.blood, examples, docs, scripts/gate, bench]
 checked: 5f6ea2f
 ---
 
@@ -11,8 +11,8 @@ Every recipe starts with a failing test and ends with `scripts/gate`.
 
 ## Change or add a public function
 
-1. Edit `lib.blood` or `pool.blood`, with a `///` comment that says what the signature doesn't.
-2. Add a `check_` function to `lib_tests.blood`, `pool_tests.blood` or `pool_with_tests.blood`, and call it from a `fibers:` and a `threads:` test.
+1. Edit `lib.blood`, `pool.blood` or `watch.blood`, with a `///` comment that says what the signature doesn't.
+2. Add a `check_` function to `lib_tests.blood`, `pool_tests.blood`, `pool_with_tests.blood` or `watch_tests.blood`, and call it from a `fibers:` and a `threads:` test.
 3. Update [the reference](../docs/reference.md), and the guide or patterns if a reader would use it there.
 4. If it touches the task or a channel, reread the invariants in [design.md](design.md#invariants), and run the race check: `blood test --tsan -k threads:`.
 

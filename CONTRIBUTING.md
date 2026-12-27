@@ -19,7 +19,8 @@ The gate also checks the links and snippets in the docs when it finds [hemadoc](
 |---|---|
 | `lib.blood` | One actor: `spawn`, `Ref`, `Reply`, `Error` |
 | `pool.blood` | Thousands of actors on a few workers |
-| `lib_tests.blood`, `pool_tests.blood`, `pool_with_tests.blood` | Their tests, on fibers and on real threads |
+| `watch.blood` | News of actors that ended |
+| `lib_tests.blood`, `pool_tests.blood`, `pool_with_tests.blood`, `watch_tests.blood` | Their tests, on fibers and on real threads |
 | `examples/` | Small programs. The docs quote them |
 | `bench/` | What the published numbers come from |
 | `docs/` | For people who use pulse |
