@@ -7,7 +7,7 @@ checked: 58cb141
 
 # Status
 
-Updated 2026-12-27. Nothing is published: no remote, no tag, no license.
+Updated 2026-12-27. Nothing is published: no remote and no tag. The license is MIT.
 
 **Works.** `spawn`, `send`, `try_send`, `ask`, `stop`, `share`, on Blood 0.0.25. Handlers can use services. Seventeen tests cover fibers and real threads, and five examples run in the gate. Installing from a git address works with `caps: [.Scheduler]`, tried with a local `file://` address.
 
@@ -21,7 +21,6 @@ Updated 2026-12-27. Nothing is published: no remote, no tag, no license.
 
 **Waiting for the maintainer:**
 
-- A license. Without one, others may not use the code.
 - Where to publish, and whether to offer it to Blood as `pkg/actor`: Blood asks for plain package names.
 - A docs site, planned for later with hemadoc.
 

@@ -98,6 +98,10 @@ Each Blood example in them comes from [`examples/`](examples), which the tests r
 - **Your own `fork` can't use a `Ref` directly.** [Pass it through a channel](docs/patterns.md#several-tasks-one-actor).
 - **`ask` has no timeout.**
 
-## Work on it
+## Contributing
 
-`scripts/gate` runs every check. Agents start at [AGENTS.md](AGENTS.md), and [the wiki](wiki/index.md) says why things are the way they are.
+Everyone is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) gets you from a clone to a checked change, and [the wiki](wiki/index.md) says why things are the way they are.
+
+## License
+
+[MIT](LICENSE)

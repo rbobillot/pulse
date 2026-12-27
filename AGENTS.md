@@ -4,6 +4,7 @@ Small actors for Blood. The library is one file, `lib.blood`.
 
 - How to use it: [README.md](README.md) and [docs/](docs/guide.md).
 - Why things are the way they are, and what is next: [wiki/index.md](wiki/index.md). Resuming work? Start with [wiki/status.md](wiki/status.md).
+- Setup and how to send a change: [CONTRIBUTING.md](CONTRIBUTING.md).
 - What goes with a change: [wiki/changes.md](wiki/changes.md).
 
 ## Rules
