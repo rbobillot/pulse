@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/rbobillot/pulse/compare/v0.5.0...v0.6.0) (2026-12-28)
+
+
+### Features
+
+* let actors of several types know each other ([#24](https://github.com/rbobillot/pulse/issues/24)) ([f4cc324](https://github.com/rbobillot/pulse/commit/f4cc324fa6438098c9a89f998d8baad39c47914d)), refs [#23](https://github.com/rbobillot/pulse/issues/23)
+
 ## [0.5.0](https://github.com/rbobillot/pulse/compare/v0.4.0...v0.5.0) (2026-12-28)
 
 
