@@ -48,6 +48,7 @@ It needs `std.tasks.Tasks`.
 | `r.try_send(msg)` | Queues `msg` if there is room now | Returns `.Err(.Full { item })` or `.Err(.Closed { item })` with the message |
 | `r.ask({ move reply => ... })` | Queues the question the block builds, and waits for the answer | `Stopped`, `Declined`, `Cancelled` |
 | `r.ask_timeout(timeout, { move reply => ... })` | The same, but gives up after about `timeout`, a `std.time.Duration` | The same, and `TimedOut` |
+| `r.ask_ref({ move reply => ... })` | The same as `ask`, for an answer that is an address. `reply` is a `pulse.RefReply`. Release what you get | `Stopped`, `Declined`, `Cancelled` |
 | `r.stop()` | No new messages. The actor handles the queued ones, then ends | |
 | `r.share()` | Another address for the same actor | |
 | `r.release()` | Gives up an address you got from `share`, `start` or `me.address()` | |
@@ -62,6 +63,8 @@ The address that `spawn` hands you is only lent: don't release it.
 | `reply.decline()` | Refuses: the one who asked gets `Declined` |
 
 A `Reply` must be used exactly once. The compiler checks it.
+
+**`pulse.RefReply<M>`** is the same for an answer that is a `pulse.Ref<M>`, from `ask_ref`. What you `send` belongs to the one who asked.
 
 ## `pulse.Error`
 

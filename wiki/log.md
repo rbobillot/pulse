@@ -70,3 +70,7 @@ An actor can send itself a message for later ([decision 12](decisions/0012-remin
 ## [2026-12-27] found | addresses of a type whose messages hold addresses
 
 Blood refuses messages with the address of another type whose messages hold addresses as well, in 0.3.0 too. First we thought that the two had to hold each other's. A control that should have compiled showed that a plain chain is enough. It's in [the docs](../docs/failures.md#unsupported-budget-when-you-build) and the backlog.
+
+## [2026-12-27] build | `ask_ref`
+
+An answer can be an address, so an actor can keep the names of others ([decision 13](decisions/0013-names.md)).

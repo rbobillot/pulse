@@ -1,0 +1,126 @@
+/// A directory gives you the address of a room by its name. It opens the room if there's none, and
+/// forgets it once it closed. Run it: `blood run examples.directory.main`
+namespace examples.directory
+
+enum RoomMsg { Post(str), Count(pulse.Reply<u64>) }
+
+impl pulse.Message for RoomMsg {
+    fn decline(move msg: RoomMsg) {
+        match move msg {
+            .Post(_) => (),
+            .Count(reply) => reply.decline(),
+        }
+    }
+}
+
+/// One room: its state is its posts.
+fn room(mut posts: Vec<str>, move msg: RoomMsg) {
+    match move msg {
+        .Post(text) => posts.push(text),
+        .Count(reply) => reply.send(posts.len()),
+    }
+}
+
+enum Find { Room { name: str, reply: pulse.RefReply<RoomMsg> }, Closed(str) }
+
+impl pulse.Message for Find {
+    fn decline(move msg: Find) {
+        match move msg {
+            .Room { name: _, reply } => reply.decline(),
+            .Closed(_) => (),
+        }
+    }
+}
+
+struct Open { name: str, at: pulse.Ref<RoomMsg> }
+
+fn place(open: Vec<Open>, name: str) -> u64 {
+    let at = 0
+    while at < open.len() && open[at].name != name { at += 1 }
+    at
+}
+
+fn directory(rooms: pulse.Pool<RoomMsg, Vec<str>>, mut open: Vec<Open>, move msg: Find, me: pulse.Me<Find, Vec<Open>>) {
+    match move msg {
+        .Room { name, reply } => {
+            let at = place(open, name)
+            if at == open.len() {
+                let new = rooms.start([])
+                me.watch(new, Find.Closed(name.clone()))
+                open.push(Open { name, at: new })
+            }
+            reply.send(open[at].at.share())
+        },
+        .Closed(name) => match move (try open.swap_remove(place(open, name))) {
+            .Ok(Open { name: _, at }) => at.release(),
+            .Err(_) => (),
+        },
+    }
+}
+
+fn forget(move open: Vec<Open>) { for r in move open { r.at.release() } }
+
+/// The address of the room called `name`. Release it.
+fn find(desk: pulse.Ref<Find>, name: str) -> pulse.Ref<RoomMsg> fails { pulse.Error } {
+    desk.ask_ref({ move reply => Find.Room { name: name.clone(), reply } })?
+}
+
+/// Posts in a room, and returns how many posts it has.
+fn post(r: pulse.Ref<RoomMsg>, move text: str) -> u64 fails { pulse.Error } {
+    r.send(RoomMsg.Post(text))?
+    r.ask({ move reply => RoomMsg.Count(reply) })?
+}
+
+/// For a moment after a room closed, the directory still gives out its old address. Then ask again.
+fn post_in(desk: pulse.Ref<Find>, name: str, text: str) -> u64 fails { pulse.Error } {
+    loop {
+        // If the directory itself stopped, this fails, and the loop ends.
+        let r = find(desk, name)?
+        defer r.release()
+        match try post(r, text.clone()) {
+            .Ok(posts) => return posts,
+            .Err(.Stopped) => (),
+            .Err(e) => fail e,
+        }
+    }
+}
+
+fn chat(desk: pulse.Ref<Find>) -> (u64, u64) fails { pulse.Error } {
+    let _ = post_in(desk, "blood", "hello")?
+    let before = post_in(desk, "blood", "hello again")?
+    let r = find(desk, "blood")?
+    r.stop()
+    r.release()
+    (before, post_in(desk, "blood", "anybody here?")?)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let posts = pulse.pool(4, 64, room) { rooms =>
+            pulse.pool_with(1, 64, { mut open, move msg, me => directory(rooms, mut open, move msg, me) }, forget) { desks =>
+                let desk = desks.start([])
+                let posts = try chat(desk)
+                desk.release()
+                posts
+            }
+        }
+        let (before, after) = posts?
+        std.sys.Stdio.eprintln("$before posts, then the room closed, and the next one has $after")
+    }
+}
+
+test "a directory that stopped says so, and nobody asks again forever" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } {
+        let answer = pulse.pool(1, 8, room) { rooms =>
+            pulse.pool_with(1, 8, { mut open, move msg, me => directory(rooms, mut open, move msg, me) }, forget) { desks =>
+                let desk = desks.start([])
+                desk.stop()
+                let answer = try post_in(desk, "blood", "hello")
+                desk.release()
+                answer
+            }
+        }
+        assert answer == Result<u64, pulse.Error>.Err(pulse.Error.Stopped)
+    }
+}

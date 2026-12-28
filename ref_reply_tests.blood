@@ -1,0 +1,183 @@
+/// Answers that are addresses: an actor that finds others by name.
+namespace pulse
+
+priv enum RoomMsg { Say(str), Count(Reply<u64>), Close }
+impl Message for RoomMsg {
+    fn decline(move msg: RoomMsg) { match move msg { .Say(_) | .Close => (), .Count(reply) => reply.decline() } }
+}
+
+priv enum FindMsg { Find { name: str, reply: RefReply<RoomMsg> }, Gone(str), Known(Reply<u64>), Refuse(RefReply<RoomMsg>) }
+impl Message for FindMsg {
+    fn decline(move msg: FindMsg) {
+        match move msg {
+            .Find { name: _, reply } | .Refuse(reply) => reply.decline(),
+            .Gone(_) => (),
+            .Known(reply) => reply.decline(),
+        }
+    }
+}
+
+priv struct Named { name: str, at: Ref<RoomMsg> }
+
+priv fn room(mut said: Vec<str>, move msg: RoomMsg, me: Me<RoomMsg, Vec<str>>) {
+    match move msg { .Say(text) => said.push(text), .Count(reply) => reply.send(said.len()), .Close => me.stop() }
+}
+
+priv fn find(rooms: Pool<RoomMsg, Vec<str>>, mut open: Vec<Named>, move msg: FindMsg, me: Me<FindMsg, Vec<Named>>) {
+    match move msg {
+        .Find { name, reply } => {
+            let at = 0
+            while at < open.len() && open[at].name != name { at += 1 }
+            if at == open.len() {
+                let new = rooms.start([])
+                me.watch(new, FindMsg.Gone(name.clone()))
+                open.push(Named { name, at: new })
+            }
+            reply.send(open[at].at.share())
+        },
+        .Gone(name) => {
+            for at in 0..open.len() {
+                if open[at].name == name {
+                    match move (try open.swap_remove(at)) { .Ok(old) => { let Named { name: _, at: gone } = move old; gone.release() }, .Err(_) => () }
+                    return
+                }
+            }
+        },
+        .Known(reply) => reply.send(open.len()),
+        .Refuse(reply) => reply.decline(),
+    }
+}
+
+/// Runs `body` with the address of an actor that knows the rooms.
+priv fn with_rooms<R: ?Discard>(body: Ref<FindMsg> -> R from { body }) -> R needs { std.tasks.Tasks } {
+    pool_with<RoomMsg, Vec<str>, R>(2, 8, room, { move _s => () }) { rooms =>
+        pool_with<FindMsg, Vec<Named>, R>(1, 8, { mut open, move msg, me => find(rooms, mut open, move msg, me) }, { move open => for e in move open { e.at.release() } }) { p =>
+            let desk = p.start([])
+            let result = body(desk)
+            desk.release()
+            result
+        }
+    }
+}
+
+/// How often it was said in the room called `name`, after saying it once more.
+priv fn say_in(desk: Ref<FindMsg>, name: str) -> u64 fails { Error } {
+    let r = desk.ask_ref<FindMsg, RoomMsg>({ move reply => FindMsg.Find { name: name.clone(), reply } })?
+    defer r.release()
+    r.send(RoomMsg.Say("hello"))?
+    r.ask<RoomMsg, u64>({ move reply => RoomMsg.Count(reply) })?
+}
+
+priv fn known(desk: Ref<FindMsg>) -> u64 { (try desk.ask<FindMsg, u64>({ move reply => FindMsg.Known(reply) })).ok() ?? 99 }
+
+priv fn check_names() needs { std.tasks.Tasks } {
+    let (a, b, c, rooms) = with_rooms { desk =>
+        ((try say_in(desk, "a")).ok(), (try say_in(desk, "b")).ok(), (try say_in(desk, "a")).ok(), known(desk))
+    }
+    assert a == Option.Some(1u64) && b == Option.Some(1u64) && c == Option.Some(2u64)
+    assert rooms == 2
+}
+
+test "fibers: an actor finds others by name" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } { check_names() }
+}
+test "threads: an actor finds others by name" { provide { std.tasks.PoolTasks } { check_names() } }
+
+/// Closes room "a", then asks for it until it's a new one.
+priv fn check_closed_room() needs { std.tasks.Tasks } {
+    let (posts, rooms) = with_rooms { desk =>
+        let _ = try say_in(desk, "a")
+        if (try desk.ask_ref<FindMsg, RoomMsg>({ move reply => FindMsg.Find { name: "a", reply } })) is .Ok(r) {
+            let _ = try r.send(RoomMsg.Close)
+            r.release()
+        }
+        // Until the news has come, the old address may be handed out: it says `Stopped`.
+        let posts = 0u64
+        while posts != 1 { posts = (try say_in(desk, "a")).ok() ?? 0 }
+        (posts, known(desk))
+    }
+    assert posts == 1
+    assert rooms == 1
+}
+
+test "fibers: a room that closed is opened again" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } { check_closed_room() }
+}
+test "threads: a room that closed is opened again" { provide { std.tasks.PoolTasks } { check_closed_room() } }
+
+priv fn check_refused() needs { std.tasks.Tasks } {
+    let why = with_rooms { desk =>
+        match move (try desk.ask_ref<FindMsg, RoomMsg>({ move reply => FindMsg.Refuse(reply) })) {
+            .Ok(r) => {
+                r.release()
+                Option<Error>.None
+            },
+            .Err(e) => Option<Error>.Some(e),
+        }
+    }
+    assert why == .Some(Error.Declined)
+}
+
+test "fibers: a question for an address can be declined" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } { check_refused() }
+}
+test "threads: a question for an address can be declined" { provide { std.tasks.PoolTasks } { check_refused() } }
+
+priv enum LateMsg { New(RefReply<RoomMsg>), Ended, Wait(Reply<u64>) }
+impl Message for LateMsg {
+    fn decline(move msg: LateMsg) {
+        match move msg { .New(reply) => reply.decline(), .Ended => (), .Wait(reply) => reply.decline() }
+    }
+}
+priv struct Late { ended: u64, waiting: Vec<Reply<u64>> }
+
+/// Answers with a new room once `gate` closes, and keeps no address of it.
+priv fn late(rooms: Pool<RoomMsg, Vec<str>>, gate: std.sync.Channel<u64>, mut s: Late, move msg: LateMsg, me: Me<LateMsg, Late>) {
+    match move msg {
+        .New(reply) => {
+            let _ = try gate.recv()
+            let new = rooms.start([])
+            me.watch(new, LateMsg.Ended)
+            reply.send(new)
+        },
+        .Ended => s.ended += 1,
+        .Wait(reply) => s.waiting.push(move reply),
+    }
+    if s.ended > 0 { while (try s.waiting.pop()) is .Ok(reply) { reply.send(s.ended) } }
+}
+
+/// If nobody released the late address, the room would live on, and `Wait` not get its answer in time.
+priv fn check_late_address() needs { std.tasks.Tasks } {
+    let gate = std.sync.Channel.new<u64>(1)
+    let (why, ended) = pool_with<RoomMsg, Vec<str>, (Option<Error>, Option<u64>)>(1, 8, room, { move _s => () }) { rooms =>
+        pool_with<LateMsg, Late, (Option<Error>, Option<u64>)>(1, 8, { mut s, move msg, me => late(rooms, gate, mut s, move msg, me) }, { move s => for r in move s.waiting { r.decline() } }) { p =>
+            let desk = p.start(Late { ended: 0, waiting: [] })
+            let why = scope {
+                std.tasks.scope_token().cancel()
+                match move (try desk.ask_ref<LateMsg, RoomMsg>({ move reply => LateMsg.New(reply) })) {
+                    .Ok(r) => {
+                        r.release()
+                        Option<Error>.None
+                    },
+                    .Err(e) => Option<Error>.Some(e),
+                }
+            }
+            gate.close()
+            let ended = (try desk.ask_timeout<LateMsg, u64>(std.time.millis(5000), { move reply => LateMsg.Wait(reply) })).ok()
+            desk.release()
+            (why, ended)
+        }
+    }
+    gate.release()
+    assert why == Option<Error>.Some(Error.Cancelled)
+    assert ended == Option<u64>.Some(1)
+}
+
+test "fibers: an address that comes too late is released" (seed: u64) {
+    std.tasks.fiber_seed(seed)
+    provide { std.tasks.Tasks.Deterministic } { check_late_address() }
+}
+test "threads: an address that comes too late is released" { provide { std.tasks.PoolTasks } { check_late_address() } }

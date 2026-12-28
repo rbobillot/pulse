@@ -30,7 +30,7 @@ checked: a9958c4
 - Actors that hold each other's address stay until `stop` or the end of the pool.
 - A pool waits only for its own actors. With two pools, a message from the outer one back to the inner one can be refused at the end.
 - An actor that asks another one, which keeps the `Reply` and never answers, keeps the pool open forever. `ask_timeout` ends it.
-- An answer can't be a `Ref`: nobody would release it if the asker had given up.
+- An answer can't be a `Ref`: nobody would release it if the asker had given up. Since [decision 13](0013-names.md), `ask_ref` can.
 - The list of 32 forks exists twice, because Blood refuses a captured handler in a function that forks. It goes away with [the loop](../blood-issues.md#a-fork-in-a-loop).
 
 **Measured** on the machines of [decision 8](0008-the-pool.md), 0.1.0 and the new code in turns: a million empty messages to 10,000 actors, 5 times per run, 11 runs on the PC and 7 on the Mac. Median, in nanoseconds per message:
