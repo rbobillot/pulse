@@ -90,7 +90,7 @@ For failures you expect, make them part of the conversation: answer with a `Resu
 
 Blood gives up when your messages hold the address of another type of actor, and the messages of that one hold addresses too. Say a `Room` message has a `Ref<User>`: then no `User` message can have a `Ref`, neither to a room nor to a user. Use one pool instead, with one `enum` for all the messages and one for the states.
 
-These are fine: addresses of the same type, as many as you like, and addresses of other types whose messages hold none. A `Reply<u64>` or another plain answer doesn't count.
+These are fine: addresses of the same type, as many as you like, and addresses of other types whose messages hold none. A `Reply<u64>` or another plain answer doesn't count. We reported it as [blood#10050](https://github.com/anomalyco/blood/issues/10050).
 
 ## Deadlocks
 
