@@ -88,9 +88,17 @@ For failures you expect, make them part of the conversation: answer with a `Resu
 
 ## `unsupported budget` when you build
 
-Blood gives up when your messages hold the address of another type of actor, and the messages of that one hold addresses too. Say a `Room` message has a `Ref<User>`: then no `User` message can have a `Ref`, neither to a room nor to a user. Use one pool instead, with one `enum` for all the messages and one for the states.
+Blood gives up on types that nest too deep. In pulse that happens when too many types of actors know each other, which means that the messages of one hold the address of the next. `blood check` doesn't notice.
 
-These are fine: addresses of the same type, as many as you like, and addresses of other types whose messages hold none. A `Reply<u64>` or another plain answer doesn't count. We reported it as [blood#10050](https://github.com/anomalyco/blood/issues/10050).
+| Types that hold each other's addresses | |
+|---|---|
+| Two or three, in any direction | Fine |
+| Four in a row, where the last holds none | Fine |
+| Four in a ring, or five in a row | Refused |
+
+Holding the address of your own type costs nothing more, and neither does knowing many types that hold no addresses. A `Reply<u64>` or another plain answer doesn't count. A `RefReply` counts for more than a `Ref`: two types that ask each other for addresses are fine, three are refused. Large types of your own around an address count too.
+
+If you hit it, put some of the actors in one pool, with one `enum` for their messages and one for their states. We reported the limit as [blood#10050](https://github.com/anomalyco/blood/issues/10050).
 
 ## Deadlocks
 

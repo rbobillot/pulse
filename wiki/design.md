@@ -1,8 +1,8 @@
 ---
 kind: module
 description: How spawn, ask and the pool work inside, and the invariants a change must keep.
-paths: [lib.blood, lib_tests.blood, ref_reply_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood]
-checked: 52f8fba
+paths: [lib.blood, lib_tests.blood, ref_reply_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood, depth_tests.blood]
+checked: f496aef
 ---
 
 # Design
@@ -34,14 +34,16 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 ![A message goes into its actor's inbox. The actor joins the line. A free worker takes it, handles the whole inbox and puts the state back.](../docs/assets/pool.svg)
 
 1. `Pool.start` puts the state in a **seat** and makes an **inbox**. Seats are on 64 shelves, each with its lock.
-2. A message goes in the inbox. If the actor was idle, `enter` marks it `queued`, counts it in `busy`, and puts its **turn** in the **line**.
+2. A message goes in the inbox. If the actor was idle, `enter` marks it `queued`, counts it in `busy`, and puts the number of its seat in the **line**.
 3. `call_worker` wakes a sleeping worker, unless one is already `searching`.
-4. A worker takes the turn. `run` swaps out the whole inbox, takes the state from its seat, and calls the handler with no lock held.
+4. A worker takes the number, and with it the state and a share of the inbox: that's the actor's **turn**. `run` swaps out the whole inbox and calls the handler with no lock held.
 5. If more messages came meanwhile, the actor goes back to the end of the line. If not, it's idle again and `busy` goes down.
 
-**One worker searches at a time.** It looks up to `LOOKS` times, then sleeps on `bell`. When it finds a turn it stops searching, and rings for another worker only if there's more. So a light load keeps few workers awake.
+Each place in the line fills a cache line, or two on a PC, so that workers next to each other don't slow each other down ([decision 14](decisions/0014-depth.md)).
 
-**No lost wakeup.** Whoever adds a turn does so, then reads `asleep`. A worker adds itself to `asleep`, then looks at the line once more. Both sides have a fence in between, so at least one sees the other.
+**One worker searches at a time.** It looks up to `LOOKS` times, then sleeps on `bell`. When it finds an actor it stops searching, and rings for another worker only if there's more. So a light load keeps few workers awake.
+
+**No lost wakeup.** Whoever adds an actor does so, then reads `asleep`. A worker adds itself to `asleep`, then looks at the line once more. Both sides have a fence in between, so at least one sees the other.
 
 **The end.** `settle` waits until `busy` is 0. `close_all` closes the inboxes, which gives nothing new to do except what slipped in meanwhile, so `settle` runs once more. Then `bell` is closed and the workers leave. A cancelled worker closes every inbox and releases the idle states before it leaves.
 
@@ -49,18 +51,18 @@ The swap decides who came first. If the asker's change to `ASLEEP` fails, the an
 
 ## What happens in `me.watch`
 
-1. The message goes in the watcher's inbox, as a `Watch` with a number that this pool never used before.
-2. The other actor gets a `Notice`: the watcher's `Hub`, seat and number. If it had already ended, the message moves to the inbox right here, and the rest doesn't happen.
+1. The message goes in the watcher's **drawer**, as a `Watch` with a number that this pool never used before. The drawer is on the same shelf as the seat, and made when first needed.
+2. The other actor gets a `Notice`: the watcher's `Hub` and a `Ticket`, which says where the message is. If it had already ended, the message moves to the inbox right here, and the rest doesn't happen.
 3. When an actor ends, `end_actor` releases its state, then `tell_watcher` leaves a `Ticket` in each hub and calls a worker.
-4. `next_turn` looks for tickets first. `deliver` finds the seat and the place of the message, and moves it to the inbox. If the seat has another actor by then, the number at that place is another one.
+4. `next_turn` looks for tickets first. `deliver` finds the message in its drawer and moves it to the inbox. If the drawer has another owner by then, the number at that place is another one.
 
-The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other.
+The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other. `keep_message` locks a shelf inside an inbox, and nobody does the reverse.
 
-The inbox of every actor is kept small, because its size costs speed ([decision 10](decisions/0010-news-of-actors-that-ended.md)). What few of them need is in `Aside`.
+The inbox of every actor is kept small, because its size costs speed ([decision 10](decisions/0010-news-of-actors-that-ended.md)). What few of them need is in `Aside`. The waiting messages can't be there, or the type of an address would be too deep for Blood ([decision 14](decisions/0014-depth.md)).
 
 ## What happens in `me.after`
 
-1. The message is put aside in the actor's inbox, as for a watch. Its ticket goes in `dues`, a heap sorted by time, and `next` says when the first is due.
+1. The message goes in the actor's drawer, as for a watch. Its ticket goes in `dues`, a heap sorted by time, and `next` says when the first is due.
 2. A worker without work goes to `sleep`. If nobody watches the clock until `next`, it does, and writes that time in `watched`. The others sleep without a limit.
 3. A worker that sets an earlier time calls one that sleeps, so that it watches until then.
 4. A worker that slept or searched, and then got work, calls another one if nobody watches (`pass_clock`).
@@ -83,7 +85,7 @@ For the pool:
 
 | Must stay true | Because | Test |
 |---|---|---|
-| An actor has at most one turn, in the line or with a worker | Its state would be in two hands. `queued` changes only under the inbox's lock | `a pool runs many actors`, under `--tsan` |
+| An actor is at most once in the line or with a worker | Its state would be in two hands. `queued` changes only under the inbox's lock | `a pool runs many actors`, under `--tsan` |
 | Joining the line never waits | Workers join it too, and could all wait for each other | `one actor can message more actors than the line holds` |
 | While something is in the spill list, new turns go there | An actor that never rests would pass the others | `an actor that never rests doesn't hold up a full line` |
 | `busy` goes up before the turn is in the line, and down only when the inbox was seen empty | The pool would end with work left | `a pool ends once its actors have nothing left to say` |
@@ -96,7 +98,11 @@ For the pool:
 | An actor started in a closed pool has ended | Its watcher would wait for ever | `an actor started in a cancelled pool counts as ended` |
 | While a worker sleeps and a ticket is due later, one watches the clock | A reminder would wait for a busy worker | `a reminder comes while a worker is free` |
 | A pool never waits for the clock | A program could take an hour to end | `a pool doesn't wait for reminders` |
-| The number of a watch is never used again | The next actor in the seat would get its news | `news is only for the one who watched` |
+| The number of a watch is never used again | The next owner of the drawer would get its news | `news is only for the one who watched` |
+| A drawer is emptied no later than its actor's seat is freed, under the same lock | A late ticket would find the message, and give it to the next actor there | `news is only for the one who watched` |
+| The number of a drawer is taken out of the inbox under its lock, by whoever ends the actor | In a cancelled pool, two workers could free the drawer. Found by reading, not tested | none |
+| An actor that ends gives back its drawer | A pool that runs for long would collect them | `an actor that ends leaves its drawer to the next` |
+| An address leads to no type it doesn't need | Blood refuses types that nest too deep, and only when it builds | `three types of actors can know each other`, `four types of actors can stand in a row` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |
 | A cancelled worker closes every inbox and releases the idle states | Askers would wait for an actor nobody runs | `a cancelled pool refuses and declines`, `a cancelled pool pays its debts`, `a worker that leaves late still pays the debts` |
 

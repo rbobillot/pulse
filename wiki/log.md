@@ -74,3 +74,7 @@ Blood refuses messages with the address of another type whose messages hold addr
 ## [2026-12-27] build | `ask_ref`
 
 An answer can be an address, so an actor can keep the names of others ([decision 13](decisions/0013-names.md)).
+
+## [2026-12-28] build | types that know each other
+
+Three types of actors can hold each other's addresses, or four in a row ([decision 14](decisions/0014-depth.md)). The line holds numbers now, and waiting messages are in drawers on the shelves. With gaps between the numbers, two workers on a Mac are three times as fast.

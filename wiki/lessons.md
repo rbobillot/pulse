@@ -24,3 +24,7 @@ checked: 52f8fba
 - **Look for your own leftovers before you measure.** A test we had broken on purpose still ran after its time was up, and kept two cores busy for twenty minutes of benchmarks.
 - **When a struct grows and everything slows down, look at what lies next to what.** We blamed the size first, then the new check. Three variants later it was a polled field beside one that changes with every message.
 - **Try the types that users will write.** Our tests had one type of message each. A type with the address of another, whose messages hold addresses as well, had never compiled with `pool_with`.
+- **Cut a failing program down before you say why it fails.** We took a refused type for a limit on the number of steps, and wrote so in a public report. A version with only the types showed that it was the depth.
+- **Remove each check once and see which test complains.** The number of a watch was compared, but no test noticed when we took that out. The test only gave the seat to another actor, not the place of the message.
+- **A slowdown you can't explain may point to a speedup.** Smaller entries made the pool's line slower. Asking why showed that the old ones had always been too small, and large ones made it up to three times as fast.
+- **Measure two builds that differ only in unused code.** One build of the same version can be 10% faster than the next, always. Then one build of each proves nothing.

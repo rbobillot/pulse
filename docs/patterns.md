@@ -200,7 +200,7 @@ fn posts_in(desk: pulse.Ref<Say>, name: str) -> u64 fails { pulse.Error } {
 
 The addresses are in a `Vec`, because a `Map` can't hold a `Ref`. With many rooms, keep their positions in a `Map`. The whole program is [`examples/lobby.blood`](../examples/lobby.blood).
 
-Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types that talk both ways belong in one pool, with an `enum` for the messages and one for the states.
+Let messages between pools go one way, from the inner pool to the outer one. The inner pool ends first and waits only for its own actors, so a late message back to it is refused. Two types can hold each other's addresses, but if every message has to arrive, they belong in one pool, with an `enum` for the messages and one for the states.
 
 ## Find an actor by name
 
@@ -264,7 +264,7 @@ fn post_in(desk: pulse.Ref<Find>, name: str, text: str) -> u64 fails { pulse.Err
 - A directory that only knows existing rooms can `decline` for the others. The one who asked gets `Declined`.
 - A directory that stopped says `Stopped` as well. That's why `find` is outside the `match`: otherwise the loop would never end.
 - If your task is cancelled while you wait, the address is released for you.
-- The messages of the actors you look up [can't hold addresses themselves](failures.md#unsupported-budget-when-you-build).
+- The messages of the actors you look up can hold addresses too, but [not of ever more types](failures.md#unsupported-budget-when-you-build).
 
 With [the lobby](#several-types-of-actors), every message goes through one actor. Here only the first one does. The whole program is [`examples/directory.blood`](../examples/directory.blood).
 

@@ -165,6 +165,36 @@ priv fn check_reminders(n: u64) needs { std.tasks.Tasks } {
 test "threads: every reminder comes once" { provide { std.tasks.PoolTasks } { for _ in 0..20 { check_reminders(200) } } }
 test "fibers: every reminder comes once" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_reminders(20) } }
 
+/// Ten actors in a row on each shelf, each with a reminder that never comes. They all use the same drawer.
+test "threads: an actor that ends leaves its drawer to the next" {
+    provide { std.tasks.PoolTasks } {
+        let made = alarms(2) { p =>
+            for i in 0..10 * SHELVES {
+                let r = p.start([])
+                set(r, 3_600_000, i)
+                r.release()
+                while in_shelves(p).0 > 0 { nap(1_000) }
+            }
+            in_shelves(p).1
+        }
+        assert made == SHELVES
+    }
+}
+/// How many actors there are, and how many drawers.
+priv fn in_shelves(p: Pool<Alarm, Vec<u64>>) -> (u64, u64) {
+    let actors: u64 = 0
+    let drawers: u64 = 0
+    p.seats.with { s =>
+        for k in 0..SHELVES {
+            s.shelves[k].with { mut on =>
+                for at in 0..on.seats.len() { if on.seats[at].inbox is .Some(_) { actors += 1 } }
+                drawers += on.drawers.len()
+            }
+        }
+    }
+    (actors, drawers)
+}
+
 test "threads: a cancelled pool declines its reminders" {
     provide { std.tasks.PoolTasks } {
         let declined = std.sync.Atomic.new<u64>(0)
@@ -208,7 +238,7 @@ test "reminders are sorted by time" (seed: u64) {
     let times: Vec<u64> = []
     for _ in 0..seed % 50 { times.push(random.below(20)) }
     let all: Vec<Due> = []
-    for at in times { push_due(mut all, Due { at, ticket: Ticket { seat: 0, at: 0, watch: 0 } }) }
+    for at in times { push_due(mut all, Due { at, ticket: Ticket { drawer: 0, at: 0, watch: 0 } }) }
     let got: Vec<u64> = []
     while all.len() > 0 { got.push(pop_due(mut all).at) }
     times.sort()

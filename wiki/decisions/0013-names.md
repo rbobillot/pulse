@@ -7,6 +7,8 @@ checked: 3aa266b
 
 # 13. An actor keeps the names
 
+The limit under "Accepted" is mostly gone: [decision 14](0014-depth.md).
+
 **Context.** "Give me the actor for room 42", starting it if there is none ([#10](https://github.com/rbobillot/pulse/issues/10)). The lobby example could already do it, but every message had to go through the lobby: it couldn't give you the address, because an answer nobody takes was simply dropped, and Blood refuses that for a `Ref`.
 
 **Decision.**

@@ -39,3 +39,4 @@ Notes for whoever works on pulse, people or agents. Read this page, then the one
 | [0011](decisions/0011-no-restart-api.md) | An actor that fails starts again in its own handler, without an API |
 | [0012](decisions/0012-reminders.md) | `me.after` needs no task of its own: a worker that sleeps watches the clock |
 | [0013](decisions/0013-names.md) | No registry: an actor keeps the names, and `ask_ref` gives an address |
+| [0014](decisions/0014-depth.md) | The line holds numbers, and waiting messages are on the shelves, so that types can know each other |
