@@ -14,7 +14,8 @@ Every recipe starts with a failing test and ends with `scripts/gate`.
 1. Edit `lib.blood`, `pool.blood`, `watch.blood` or `later.blood`, with a `///` comment that says what the signature doesn't.
 2. Add a `check_` function to `lib_tests.blood`, `pool_tests.blood`, `pool_with_tests.blood`, `watch_tests.blood` or `later_tests.blood`, and call it from a `fibers:` and a `threads:` test.
 3. Update [the reference](../docs/reference.md), and the guide or patterns if a reader would use it there.
-4. If it touches the task or a channel, reread the invariants in [design.md](design.md#invariants), and run the race check: `blood test --tsan -k threads:`.
+4. If it adds a field that depends on the message, check that an address doesn't lead to it: `depth_tests.blood` must still build ([decision 14](decisions/0014-depth.md)).
+5. If it touches the task or a channel, reread the invariants in [design.md](design.md#invariants), and run the race check: `blood test --tsan -k threads:`.
 
 ## Add an error
 

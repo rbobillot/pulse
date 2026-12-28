@@ -173,7 +173,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 - **A handler that waits for another actor of its pool holds a worker.** If all of them wait, [nothing moves](docs/failures.md#deadlocks).
 - **An actor from `pulse.spawn` holds a thread while it waits.** For more than a few dozen, use a pool.
 - **A pool has 32 workers at most**, even if you ask for more.
-- **An answer can't be an address.** An actor can't reply with a `Ref`, but it can [pass your message on](docs/patterns.md#several-types-of-actors).
+- **Three types of actors can hold each other's addresses**, or four in a row. With more, [the program doesn't build](docs/failures.md#unsupported-budget-when-you-build).
 
 ## Contributing
 

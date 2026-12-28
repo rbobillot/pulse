@@ -1,6 +1,6 @@
 /// Messages an actor sends itself for later.
 ///
-/// Like the news in `watch.blood`, the message waits in the actor's own inbox, and a [[Ticket]] brings it
+/// Like the news in `watch.blood`, the message waits in the actor's [[Drawer]], and a [[Ticket]] brings it
 /// in. Here the clock hands over the ticket. There's no task for that: a worker that has nothing to do
 /// sleeps until the next one is due.
 namespace pulse

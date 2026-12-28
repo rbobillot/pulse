@@ -145,7 +145,8 @@ priv fn check_flood_of_news(n: u64) needs { std.tasks.Tasks } {
     assert got.len() == n
 }
 
-/// The watcher ends first, and another actor takes its seat. The news isn't for that one.
+/// The watcher ends first, and another actor takes its seat and its drawer, where a message of its own
+/// waits at the same place. The news isn't for that one.
 priv fn check_seat_reused() needs { std.tasks.Tasks } {
     let strangers = pool(1, 4, count) { counters =>
         spies(1, 4) { p =>
@@ -157,7 +158,12 @@ priv fn check_seat_reused() needs { std.tasks.Tasks } {
                 r.release()
             }
             let others: Vec<Ref<SpyMsg>> = []
-            for _ in 0..2 * SHELVES { others.push(p.start([])) }
+            let alive = counters.start(0)
+            for _ in 0..2 * SHELVES {
+                let r = p.start([])
+                put(r, SpyMsg.On { other: alive.share(), note: 7 })
+                others.push(move r)
+            }
             watched.stop()
             let _ = until(others[0], watched)
             watched.release()
@@ -166,6 +172,7 @@ priv fn check_seat_reused() needs { std.tasks.Tasks } {
                 strangers += heard(r).len()
                 r.release()
             }
+            alive.release()
             strangers
         }
     }
@@ -192,7 +199,7 @@ priv fn check_watcher_ends() needs { std.tasks.Tasks } {
                 let r = p.start([])
                 let mine = r.share()
                 match hand.try_send(move r) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
-                while mine_watches(mine) == 0 {}
+                while !watches_one(mine) {}
                 mine.stop()
                 mine.release()
             }
@@ -204,9 +211,10 @@ priv fn check_watcher_ends() needs { std.tasks.Tasks } {
     hand.close_drain { move r => r.release() }
     assert answer == Result<u64, Error>.Err(Error.Declined)
 }
-priv fn mine_watches(r: Ref<SpyMsg>) -> u64 {
+/// Whether the actor watches anything yet.
+priv fn watches_one(r: Ref<SpyMsg>) -> bool {
     let _ = heard(r)
-    match r.to { .Door(d) => d.inbox.with_mutex { mut i => if i.aside is .Some(a) { a.with_mutex { mut x => x.watches.len() } } else { 0 } }, .Sink { mailbox: _, end: _ } => 0 }
+    match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.drawer != NO_DRAWER }, .Sink { mailbox: _, end: _ } => false }
 }
 
 test "fibers: an actor hears when another one ends" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_news() } }
@@ -280,7 +288,7 @@ priv fn asked_while_cancelled(c: Ref<CounterMsg>, theirs: bool, go: std.sync.Lat
                 let r = p.start([])
                 let mine = r.share()
                 match hand.try_send(move r) { .Ok(_) => (), .Err(.Full { item }) | .Err(.Closed { item }) => item.release() }
-                while mine_watches(mine) == 0 {}
+                while !watches_one(mine) {}
                 go.count_down()
                 if !theirs { here.cancel() }
                 assert told.wait_timeout(std.time.millis(5_000))

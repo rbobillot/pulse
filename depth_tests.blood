@@ -1,0 +1,185 @@
+/// How deep the types of messages can nest. Blood follows a type through 64 levels, then refuses it with
+/// `unsupported budget`, and it says so only when it builds, not in `blood check`. So these tests have done
+/// most of their work once they compile (wiki/decisions/0014-depth.md).
+namespace pulse
+
+// Three types in a ring: each one knows the next, in its messages and in its state.
+
+priv enum Red { Meet(Ref<Green>), Pass { left: u64, reply: Reply<u64> } }
+priv struct RedState { others: Vec<Ref<Green>>, passed: u64 }
+priv impl Message for Red { fn decline(move msg: Red) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_red(move s: RedState) { for r in move s.others { r.release() } }
+priv fn red(mut s: RedState, move msg: Red, _me: Me<Red, RedState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(Green.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv enum Green { Meet(Ref<Blue>), Pass { left: u64, reply: Reply<u64> } }
+priv struct GreenState { others: Vec<Ref<Blue>>, passed: u64 }
+priv impl Message for Green { fn decline(move msg: Green) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_green(move s: GreenState) { for r in move s.others { r.release() } }
+priv fn green(mut s: GreenState, move msg: Green, _me: Me<Green, GreenState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(Blue.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv enum Blue { Meet(Ref<Red>), Pass { left: u64, reply: Reply<u64> } }
+priv struct BlueState { others: Vec<Ref<Red>>, passed: u64 }
+priv impl Message for Blue { fn decline(move msg: Blue) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_blue(move s: BlueState) { for r in move s.others { r.release() } }
+priv fn blue(mut s: BlueState, move msg: Blue, _me: Me<Blue, BlueState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(Red.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv fn check_ring() needs { std.tasks.Tasks } {
+    let passed = pool_with<Red, RedState, Result<u64, Error>>(2, 4, red, free_red) { reds =>
+        pool_with<Green, GreenState, Result<u64, Error>>(1, 4, green, free_green) { greens =>
+            pool_with<Blue, BlueState, Result<u64, Error>>(1, 4, blue, free_blue) { blues =>
+                let r = reds.start(RedState { others: [], passed: 0 })
+                let g = greens.start(GreenState { others: [], passed: 0 })
+                let b = blues.start(BlueState { others: [], passed: 0 })
+                let _ = try r.send(Red.Meet(g.share()))
+                let _ = try g.send(Green.Meet(b.share()))
+                let _ = try b.send(Blue.Meet(r.share()))
+                // Ten times around, back to the first one.
+                let passed = try r.ask({ move reply => Red.Pass { left: 30, reply } })
+                b.release()
+                g.release()
+                r.release()
+                passed
+            }
+        }
+    }
+    assert passed == Result<u64, Error>.Ok(11)
+}
+test "threads: three types of actors can know each other" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_ring() } } }
+test "fibers: three types of actors can know each other" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_ring() } }
+
+// Two types that know each other and their own kind.
+
+priv enum Cat { Cats(Ref<Cat>), Dogs(Ref<Dog>), Purr(Reply<u64>) }
+priv enum Dog { Cats(Ref<Cat>), Dogs(Ref<Dog>), Bark(Reply<u64>) }
+priv struct Friends { cats: Vec<Ref<Cat>>, dogs: Vec<Ref<Dog>> }
+priv impl Message for Cat { fn decline(move msg: Cat) { match move msg { .Cats(c) => c.release(), .Dogs(d) => d.release(), .Purr(reply) => reply.decline() } } }
+priv impl Message for Dog { fn decline(move msg: Dog) { match move msg { .Cats(c) => c.release(), .Dogs(d) => d.release(), .Bark(reply) => reply.decline() } } }
+priv fn part(move f: Friends) {
+    let Friends { cats, dogs } = move f
+    for c in move cats { c.release() }
+    for d in move dogs { d.release() }
+}
+priv fn cat(mut f: Friends, move msg: Cat, _me: Me<Cat, Friends>) {
+    match move msg { .Cats(c) => f.cats.push(move c), .Dogs(d) => f.dogs.push(move d), .Purr(reply) => reply.send(f.cats.len() + f.dogs.len()) }
+}
+priv fn dog(mut f: Friends, move msg: Dog, _me: Me<Dog, Friends>) {
+    match move msg { .Cats(c) => f.cats.push(move c), .Dogs(d) => f.dogs.push(move d), .Bark(reply) => reply.send(f.cats.len() + f.dogs.len()) }
+}
+test "threads: two types can know each other and their own" {
+    provide { std.tasks.PoolTasks } {
+        let known = pool_with<Cat, Friends, (Result<u64, Error>, Result<u64, Error>)>(2, 8, cat, part) { cats =>
+            pool_with<Dog, Friends, (Result<u64, Error>, Result<u64, Error>)>(2, 8, dog, part) { dogs =>
+                let c = cats.start(Friends { cats: [], dogs: [] })
+                let d = dogs.start(Friends { cats: [], dogs: [] })
+                let _ = try c.send(Cat.Cats(c.share()))
+                let _ = try c.send(Cat.Dogs(d.share()))
+                let _ = try d.send(Dog.Cats(c.share()))
+                let _ = try d.send(Dog.Dogs(d.share()))
+                let known = (try c.ask({ move reply => Cat.Purr(reply) }), try d.ask({ move reply => Dog.Bark(reply) }))
+                c.release()
+                d.release()
+                known
+            }
+        }
+        assert known == (Result<u64, Error>.Ok(2), Result<u64, Error>.Ok(2))
+    }
+}
+
+// Four types in a row.
+
+priv enum North { Meet(Ref<East>), Pass { left: u64, reply: Reply<u64> } }
+priv struct NorthState { others: Vec<Ref<East>>, passed: u64 }
+priv impl Message for North { fn decline(move msg: North) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_north(move s: NorthState) { for r in move s.others { r.release() } }
+priv fn north(mut s: NorthState, move msg: North, _me: Me<North, NorthState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(East.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv enum East { Meet(Ref<South>), Pass { left: u64, reply: Reply<u64> } }
+priv struct EastState { others: Vec<Ref<South>>, passed: u64 }
+priv impl Message for East { fn decline(move msg: East) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_east(move s: EastState) { for r in move s.others { r.release() } }
+priv fn east(mut s: EastState, move msg: East, _me: Me<East, EastState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(South.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv enum South { Meet(Ref<West>), Pass { left: u64, reply: Reply<u64> } }
+priv struct SouthState { others: Vec<Ref<West>>, passed: u64 }
+priv impl Message for South { fn decline(move msg: South) { match move msg { .Meet(r) => r.release(), .Pass { left: _, reply } => reply.decline() } } }
+priv fn free_south(move s: SouthState) { for r in move s.others { r.release() } }
+priv fn south(mut s: SouthState, move msg: South, _me: Me<South, SouthState>) {
+    match move msg {
+        .Meet(r) => s.others.push(move r),
+        .Pass { left, reply } => {
+            s.passed += 1
+            if left == 0 { reply.send(s.passed) } else { let _ = try s.others[0].send(West.Pass { left: left - 1, reply }) }
+        },
+    }
+}
+
+priv enum West { Pass { left: u64, reply: Reply<u64> } }
+priv impl Message for West { fn decline(move msg: West) { match move msg { .Pass { left: _, reply } => reply.decline() } } }
+priv fn west(mut passed: u64, move msg: West) {
+    passed += 1
+    match move msg { .Pass { left, reply } => reply.send(left) }
+}
+test "threads: four types of actors can stand in a row" {
+    provide { std.tasks.PoolTasks } {
+        let left = pool<West, u64, Result<u64, Error>>(1, 4, west) { wests =>
+            pool_with<South, SouthState, Result<u64, Error>>(1, 4, south, free_south) { souths =>
+                pool_with<East, EastState, Result<u64, Error>>(1, 4, east, free_east) { easts =>
+                    pool_with<North, NorthState, Result<u64, Error>>(1, 4, north, free_north) { norths =>
+                        let n = norths.start(NorthState { others: [], passed: 0 })
+                        let e = easts.start(EastState { others: [], passed: 0 })
+                        let s = souths.start(SouthState { others: [], passed: 0 })
+                        let _ = try n.send(North.Meet(e.share()))
+                        let _ = try e.send(East.Meet(s.share()))
+                        let _ = try s.send(South.Meet(wests.start(0)))
+                        let left = try n.ask({ move reply => North.Pass { left: 9, reply } })
+                        n.release()
+                        e.release()
+                        s.release()
+                        left
+                    }
+                }
+            }
+        }
+        assert left == Result<u64, Error>.Ok(6)
+    }
+}

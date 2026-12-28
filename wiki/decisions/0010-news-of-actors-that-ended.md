@@ -7,6 +7,8 @@ checked: f43d78e
 
 # 10. The watched actor knows a number, not an address
 
+The waiting messages have moved from the inbox to a drawer on the shelf: [decision 14](0014-depth.md).
+
 **Context.** A room wants to know when a member leaves ([#7](https://github.com/rbobillot/pulse/issues/7)). The two have different message types, and Blood has no `dyn` and can't store a closure. So an actor can't keep a list of watchers of any type.
 
 **Decision.**

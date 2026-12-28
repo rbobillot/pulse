@@ -14,5 +14,5 @@ checked: 52f8fba
 - **Supervision.** Blocked until Blood can contain a trap ([blood-issues.md](blood-issues.md)).
 - **Pass on failures from the `spawn` block**, so that `r.send(..)?` works there. Blocked by Blood: see [blood-issues.md](blood-issues.md).
 - **`unwatch`.** Without it, a long-lived actor collects entries of watchers that ended ([decision 10](decisions/0010-news-of-actors-that-ended.md)). It could also drop those by itself.
-- **Addresses of a type whose messages hold addresses.** Blood refuses A → B → anything with `unsupported budget`, since `pool_with` exists. A → A and A → B are fine. Reported as [blood#10050](https://github.com/anomalyco/blood/issues/10050). The walk through our types may be shorter with fewer ways from a `Ref` to its message.
+- **More types that know each other.** Three in a ring and four in a row build, one more doesn't ([decision 14](decisions/0014-depth.md)). An address costs the inbox, its lock and its list, and there isn't much left to take away. Blood could count further: [blood#10050](https://github.com/anomalyco/blood/issues/10050).
 - **Taking back a reminder**, or a watch. An actor that sets a new one for each message collects them until they are due. The tickets of an actor that ended stay in the heap until then, too.
