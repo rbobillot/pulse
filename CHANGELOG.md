@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/rbobillot/pulse/compare/v0.4.0...v0.5.0) (2026-12-28)
+
+
+### Features
+
+* ask an actor for the address of another ([#20](https://github.com/rbobillot/pulse/issues/20)) ([08a6bd4](https://github.com/rbobillot/pulse/commit/08a6bd41cce2e4f5f73ef649f6f77636344d5f5a)), refs [#10](https://github.com/rbobillot/pulse/issues/10)
+
 ## [0.4.0](https://github.com/rbobillot/pulse/compare/v0.3.0...v0.4.0) (2026-12-27)
 
 
