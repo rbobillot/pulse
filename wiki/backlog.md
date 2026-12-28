@@ -13,6 +13,7 @@ checked: 52f8fba
 - **Find out why the speed of `send` varies** from 13 to 50 ns between programs with the same source, and got slower with decision 6 ([decision 6](decisions/0006-answers-without-sleeping.md)).
 - **Supervision.** Blocked until Blood can contain a trap ([blood-issues.md](blood-issues.md)).
 - **Pass on failures from the `spawn` block**, so that `r.send(..)?` works there. Blocked by Blood: see [blood-issues.md](blood-issues.md).
-- **`unwatch`.** Without it, a long-lived actor collects entries of watchers that ended ([decision 10](decisions/0010-news-of-actors-that-ended.md)). It could also drop those by itself.
+- **Clean up after a forgotten watch.** The other actor keeps 32 bytes until it ends, also for watchers that ended themselves ([decision 15](decisions/0015-forget.md)). It matters for an actor that lives long and is watched by very many.
 - **More types that know each other.** Three in a ring and four in a row build, one more doesn't ([decision 14](decisions/0014-depth.md)). An address costs the inbox, its lock and its list, and there isn't much left to take away. Blood could count further: [blood#10050](https://github.com/anomalyco/blood/issues/10050).
-- **Taking back a reminder**, or a watch. An actor that sets a new one for each message collects them until they are due. The tickets of an actor that ended stay in the heap until then, too.
+- **The tickets of an actor that ended** stay in the heap of reminders until they are due.
+- **In a cancelled pool, a watcher can hear that an actor ended just before the messages in its drawer are declined.** `empty_seats` takes the state while the actor's last worker is between putting it back and `vacate`. Nothing is lost or freed twice. Found by reading, never seen.

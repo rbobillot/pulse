@@ -1,0 +1,222 @@
+namespace pulse
+
+/// An actor that remembers what it heard, and everything it could forget.
+priv enum Job {
+    After { ms: i64, note: u64 },
+    Watch { other: Ref<CounterMsg>, note: u64 },
+    /// Hears `note` at once.
+    Say(u64),
+    /// Works for `ms` milliseconds, then forgets number `n`.
+    Forget { ms: i64, n: u64 },
+    /// Forgets something of another actor.
+    Take(Pending),
+    Give(Reply<Pending>),
+    /// Answers in an hour.
+    Owe(Reply<u64>),
+    Pay(Reply<u64>),
+    /// Starts the same timeout again and again.
+    Restart(u64),
+    Heard(Reply<Vec<u64>>),
+}
+priv struct Desk { heard: Vec<u64>, pending: Vec<Pending> }
+
+priv impl Message for Job {
+    fn decline(move msg: Job) {
+        match move msg {
+            .Watch { other, note: _ } => other.release(),
+            .Give(reply) => reply.decline(),
+            .Owe(reply) | .Pay(reply) => reply.decline(),
+            .Heard(reply) => reply.decline(),
+            .After { ms: _, note: _ } | .Say(_) | .Forget { ms: _, n: _ } | .Take(_) | .Restart(_) => (),
+        }
+    }
+}
+
+priv fn work_at(mut d: Desk, move msg: Job, me: Me<Job, Desk>) {
+    match move msg {
+        .After { ms, note } => d.pending.push(me.after(std.time.millis(ms), Job.Say(note))),
+        .Watch { other, note } => {
+            d.pending.push(me.watch(other, Job.Say(note)))
+            other.release()
+        },
+        .Say(note) => d.heard.push(note),
+        .Forget { ms, n } => {
+            if ms > 0 { nap(ms.to_u64() * 1_000_000) }
+            me.forget(d.pending[n])
+        },
+        .Take(p) => me.forget(p),
+        .Give(reply) => reply.send(d.pending[d.pending.len() - 1]),
+        .Owe(reply) => d.pending.push(me.after(std.time.millis(3_600_000), Job.Pay(reply))),
+        .Pay(reply) => reply.send(0),
+        .Restart(times) => {
+            for _ in 0..times {
+                if (try d.pending.pop()) is .Ok(last) { me.forget(last) }
+                d.pending.push(me.after(std.time.millis(3_600_000), Job.Say(0)))
+            }
+        },
+        .Heard(reply) => reply.send(d.heard.clone()),
+    }
+}
+
+priv fn desks<R: ?Discard>(workers: u64, body: Pool<Job, Desk> -> R from { body }) -> R needs { std.tasks.Tasks } {
+    pool_with<Job, Desk, R>(workers, 64, work_at, { move _d => () }, body)
+}
+priv fn new_desk(p: Pool<Job, Desk>) -> Ref<Job> { p.start(Desk { heard: [], pending: [] }) }
+priv fn tell_job(r: Ref<Job>, move msg: Job) { let _ = try r.send(move msg) }
+priv fn heard_by(r: Ref<Job>) -> Vec<u64> { (try r.ask({ move reply => Job.Heard(reply) })).ok() ?? [] }
+
+/// Of three reminders, the second is forgotten. Its place is used again, and forgetting it once more
+/// doesn't touch the new one there.
+priv fn check_forget() needs { std.tasks.Tasks } {
+    let heard = desks(2) { p =>
+        let r = new_desk(p)
+        for note in [1u64, 2, 3] { tell_job(r, Job.After { ms: 20, note }) }
+        tell_job(r, Job.Forget { ms: 0, n: 1 })
+        tell_job(r, Job.After { ms: 25, note: 4 })
+        tell_job(r, Job.Forget { ms: 0, n: 1 })
+        while heard_by(r).len() < 3 { nap(1_000_000) }
+        nap(5_000_000)
+        // Too late, so nothing happens.
+        tell_job(r, Job.Forget { ms: 0, n: 0 })
+        let heard = heard_by(r)
+        r.release()
+        heard
+    }
+    assert heard == [1u64, 3, 4]
+}
+test "threads: a forgotten reminder never comes" { provide { std.tasks.PoolTasks } { for _ in 0..10 { check_forget() } } }
+test "fibers: a forgotten reminder never comes" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_forget() } }
+
+/// The reminder is due while its actor works, and the other worker brings it. Then the actor forgets it.
+priv fn check_forget_late() needs { std.tasks.Tasks } {
+    let heard = desks(2) { p =>
+        let r = new_desk(p)
+        tell_job(r, Job.After { ms: 1, note: 1 })
+        tell_job(r, Job.Forget { ms: 4, n: 0 })
+        tell_job(r, Job.Say(2))
+        let heard = heard_by(r)
+        r.release()
+        heard
+    }
+    assert heard == [2u64]
+}
+test "threads: a reminder can be forgotten when it's due already" { provide { std.tasks.PoolTasks } { for _ in 0..50 { check_forget_late() } } }
+test "fibers: a reminder can be forgotten when it's due already" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_forget_late() } }
+
+/// What was sent before the news comes before it, and what was sent after it comes after.
+priv fn check_news_in_order() needs { std.tasks.Tasks } {
+    let heard = pool(1, 4, count) { counters =>
+        desks(2) { p =>
+            let r = new_desk(p)
+            let kept = counters.start(0)
+            let gone = counters.start(0)
+            tell_job(r, Job.Watch { other: gone.share(), note: 10 })
+            tell_job(r, Job.Watch { other: kept.share(), note: 11 })
+            tell_job(r, Job.Forget { ms: 0, n: 1 })
+            // Everything below arrives while the actor works.
+            tell_job(r, Job.Forget { ms: 10, n: 1 })
+            nap(1_000_000)
+            tell_job(r, Job.Say(1))
+            gone.stop()
+            gone.release()
+            nap(3_000_000)
+            tell_job(r, Job.Say(2))
+            kept.stop()
+            kept.release()
+            let heard = heard_by(r)
+            r.release()
+            heard
+        }
+    }
+    assert heard == [1u64, 10, 2]
+}
+test "fibers: news keeps its place among the messages" (seed: u64) { std.tasks.fiber_seed(seed); provide { std.tasks.Tasks.Deterministic } { check_news_in_order() } }
+
+/// Whoever waits for the answer in a forgotten message hears no.
+test "threads: what was forgotten is declined" {
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..50 {
+            let answer = desks(2) { p =>
+                let r = new_desk(p)
+                let answer = scope {
+                    let asker = fork { try r.ask({ move reply => Job.Owe(reply) }) }
+                    while !owes(r) { nap(10_000) }
+                    tell_job(r, Job.Forget { ms: 0, n: 0 })
+                    asker.join_ok()
+                }
+                r.release()
+                answer
+            }
+            assert answer == Result<u64, Error>.Err(Error.Declined)
+        }
+    }
+}
+priv fn owes(r: Ref<Job>) -> bool {
+    let _ = heard_by(r)
+    match r.to { .Door(d) => d.inbox.with_mutex { mut i => i.drawer != NO_DRAWER }, .Sink { mailbox: _, end: _ } => false }
+}
+
+/// An actor can only forget its own. The others have reminders at the same place in their drawers.
+priv fn check_not_mine() needs { std.tasks.Tasks } {
+    let heard = desks(1) { here =>
+        desks(1) { there =>
+            let a = new_desk(here)
+            let b = new_desk(here)
+            let c = new_desk(there)
+            tell_job(a, Job.After { ms: 5, note: 1 })
+            tell_job(b, Job.After { ms: 5, note: 1 })
+            tell_job(c, Job.After { ms: 5, note: 1 })
+            match try a.ask({ move reply => Job.Give(reply) }) {
+                .Ok(p) => {
+                    tell_job(b, Job.Take(p))
+                    tell_job(c, Job.Take(p))
+                },
+                .Err(_) => (),
+            }
+            nap(20_000_000)
+            let heard = heard_by(a).len() + heard_by(b).len() + heard_by(c).len()
+            a.release()
+            b.release()
+            c.release()
+            heard
+        }
+    }
+    assert heard == 3
+}
+test "threads: only its own actor can forget a message" { provide { std.tasks.PoolTasks } { for _ in 0..10 { check_not_mine() } } }
+
+/// The heap would hold them all for an hour otherwise.
+test "threads: a timeout that starts again and again leaves nothing behind" {
+    provide { std.tasks.PoolTasks } {
+        let (waiting, places) = desks(2) { p =>
+            let r = new_desk(p)
+            tell_job(r, Job.Restart(100_000))
+            let _ = heard_by(r)
+            let waiting = p.line.with { l => l.hub.with { h => h.dues.with { mut d => d.all.len() + d.dead.len() } } }
+            let places = p.seats.with { s => s.shelves[0].with { mut on => on.drawers[0].watches.len() } }
+            r.release()
+            (waiting, places)
+        }
+        assert waiting < 200
+        assert places <= 2
+    }
+}
+
+test "a sweep keeps the living in order" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let d = Dues { all: [], dead: [] }
+    let n = 200u64
+    for i in 0..n { push_due(mut d.all, Due { at: random.below(50), ticket: Ticket { drawer: 0, at: 0, watch: i } }) }
+    for i in 0..n { if i % 3 == 0 { d.dead.push(n - 1 - i) } }
+    // One that was handed over already.
+    d.dead.push(n + 5)
+    let gone = d.dead.clone()
+    sweep(mut d)
+    assert d.dead.len() == 0 && d.all.len() == n - 67
+    let last: u64 = 0
+    while d.all.len() > 0 {
+        let due = pop_due(mut d.all)
+        assert due.at >= last && !gone.contains(due.ticket.watch)
+        last = due.at
+    }
+}

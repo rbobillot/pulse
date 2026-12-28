@@ -20,9 +20,10 @@ priv struct Hub {
     bell: std.sync.Channel<u64>,
     quiet: std.sync.Channel<u64>,
     tickets: std.sync.Mutex<Vec<Ticket>>,
+    /// Counts from somewhere else in each pool, so that a [[Pending]] in the wrong pool finds nothing.
     last_watch: std.sync.Atomic<u64>,
     /// What the clock will hand over.
-    dues: std.sync.Mutex<Vec<Due>>,
+    dues: std.sync.Mutex<Dues>,
     /// Until when the worker that watches the clock sleeps.
     watched: std.sync.Atomic<u64>,
     // Every message changes these. They're far from the first two, or each change would slow down every
@@ -51,7 +52,16 @@ priv struct Watch<M> { id: u64, msg: Option<M> }
 /// the lock that frees the seat, so nothing in it can reach the next actor there.
 ///
 /// An [[Inbox]] can't hold them: the type of a [[Ref]] would nest too deep (wiki/decisions/0014-depth.md).
-priv struct Drawer<M> { seat: u64, watches: Vec<Watch<M>>, free: Vec<u64> }
+priv struct Drawer<M> { seat: u64, watches: Vec<Watch<M>>, free: Vec<u64>, arrived: Vec<Arrival> }
+
+/// A message in the drawer that is due. Its actor handles it after the first `after` messages of its inbox.
+@derive(Copy)
+priv struct Arrival { after: u64, ticket: Ticket }
+
+/// A message on its way, from [[Me.after]] or [[Me.watch]]. The actor that got it can [[Me.forget]] it.
+/// It's a plain value: copy it, keep it in the state, or ignore it.
+@derive(Copy)
+pub struct Pending { priv ticket: Ticket, priv timed: bool }
 
 /// The part of an [[Inbox]] that few actors need: senders waiting for room, and who to tell when it ends.
 /// It's made when first used, and only touched under the inbox's lock, so its own is always free.
@@ -70,8 +80,8 @@ priv fn new_hub() -> std.sync.Shared<Hub> {
         ending: std.sync.Atomic.new<u32>(0),
         tickets: std.sync.Mutex.new<Vec<Ticket>>([]),
         ticketed: std.sync.Atomic.new<u64>(0),
-        last_watch: std.sync.Atomic.new<u64>(0),
-        dues: std.sync.Mutex.new<Vec<Due>>([]), next: std.sync.Atomic.new<u64>(NEVER), watched: std.sync.Atomic.new<u64>(NEVER),
+        last_watch: std.sync.Atomic.new<u64>(now().wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+        dues: std.sync.Mutex.new<Dues>(Dues { all: [], dead: [] }), next: std.sync.Atomic.new<u64>(NEVER), watched: std.sync.Atomic.new<u64>(NEVER),
     })
 }
 
@@ -132,12 +142,12 @@ priv fn tell_watcher(move n: Notice) {
 ///
 /// Watching keeps neither actor alive: one that nobody has an address of still ends. An actor that wants
 /// to hear the news anyway keeps [[Me.address]] in its state. But an address of `other` inside `msg` does
-/// keep `other` alive, until it's told to stop.
+/// keep `other` alive, until it's told to stop. To stop watching, [[Me.forget]] what this returns.
 pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable, N: ?Discard + std.Portable + std.Storable + Message>(
     me: Me<M, S>,
     other: Ref<N>,
     move msg: M,
-) {
+) -> Pending {
     let hub = me.pool.line.with { l => l.hub.share() }
     let ticket = keep_message(me, move msg)
     let notice: Option<Notice> = .Some(Notice { hub, ticket })
@@ -153,6 +163,28 @@ pub fn Me.watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
         },
         .None => (),
     }
+    Pending { ticket, timed: false }
+}
+
+/// Takes back a message from [[Me.after]] or [[Me.watch]], and declines it. From here on it never comes,
+/// even if it was due already. If it has come, or belongs to another actor of this pool, nothing happens.
+/// Don't use one from another pool: by chance, it could match a message of this actor.
+pub fn Me.forget<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(me: Me<M, S>, what: Pending) {
+    let t = what.ticket
+    let mine = me.turn.inbox.with_mutex { mut i => i.drawer }
+    if mine == NO_DRAWER || t.drawer != me.turn.seat % SHELVES + SHELVES * (mine.to_u64() - 1) { return }
+    match move open_drawer(me, t) {
+        .Some(msg) => {
+            if what.timed { me.pool.line.with { l => l.hub.with { h => give_up(h, t.watch) } } }
+            Message.decline(move msg)
+        },
+        .None => (),
+    }
+}
+
+/// Takes the message of a ticket out of the actor's own drawer, if it's still there.
+priv fn open_drawer<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(me: Me<M, S>, t: Ticket) -> Option<M> {
+    me.pool.seats.with { s => s.shelves[t.drawer % SHELVES].with { mut on => take_watch(mut on.drawers[t.drawer / SHELVES], t) } }
 }
 
 /// Puts `msg` in the actor's drawer until [[deliver]] gets the ticket. This is the one place that locks a
@@ -185,7 +217,7 @@ priv fn close_end(mut end: End) -> Vec<Notice> {
 
 priv fn tell_watchers(move notices: Vec<Notice>) { for n in move notices { tell_watcher(move n) } }
 
-/// Moves the messages whose actors ended into the inboxes of their watchers.
+/// Hands every ticket to its actor.
 priv fn deliver<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(l: Line, s: Seats<M, S>, h: Hub) {
     let tickets: Vec<Ticket> = []
     h.tickets.with { mut all =>
@@ -198,17 +230,16 @@ priv fn deliver<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard
     }
 }
 
-/// Nothing is there any more if the watcher ended, and it takes no news if it was told to stop.
+/// Tells an actor that one of its messages is due. The message stays in the drawer until its turn comes, so
+/// that [[Me.forget]] can still take it. If the actor was told to stop, it's declined with the drawer.
 priv fn deliver_one<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(l: Line, s: Seats<M, S>, t: Ticket) {
-    let news: Option<M> = .None
+    let shelf = t.drawer % SHELVES
+    let at = t.drawer / SHELVES
     let to: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>> = .None
-    let seat = s.shelves[t.drawer % SHELVES].with { mut on =>
-        let seat = on.drawers[t.drawer / SHELVES].seat
-        let found = take_watch(mut on.drawers[t.drawer / SHELVES], t)
-        std.mem.swap(mut news, mut found)
-        match move found { .Some(m) => Message.decline(move m), .None => () }
+    let seat = s.shelves[shelf].with { mut on =>
+        let seat = on.drawers[at].seat
         // Without a message, the seat may belong to another actor by now. Leave it alone.
-        if news is .None { return seat }
+        if !holds(on.drawers[at], t) { return seat }
         let inbox: Option<std.sync.Shared<std.sync.Mutex<Inbox<M>>>> = match on.seats[seat / SHELVES].inbox { .Some(i) => .Some(i.share()), .None => .None }
         std.mem.swap(mut to, mut inbox)
         match move inbox { .Some(i) => drop_inbox(move i), .None => () }
@@ -217,8 +248,10 @@ priv fn deliver_one<M: ?Discard + std.Portable + std.Storable + Message, S: ?Dis
     match move to {
         .Some(inbox) => {
             let joins = inbox.with_mutex { mut i =>
-                if news is .None || !i.open { false } else {
-                    match move std.mem.replace(mut news, .None) { .Some(m) => i.items.push(move m), .None => () }
+                if !i.open || i.drawer.to_u64() != at + 1 { false } else {
+                    let after = i.items.len()
+                    s.shelves[shelf].with { mut on => on.drawers[at].arrived.push(Arrival { after, ticket: t }) }
+                    i.news = true
                     let joins = !i.queued
                     i.queued = true
                     if joins { l.hub.with { h => let _ = h.busy.fetch_add(1, std.sync.Ordering.SeqCst); () } }
@@ -230,7 +263,12 @@ priv fn deliver_one<M: ?Discard + std.Portable + std.Storable + Message, S: ?Dis
         },
         .None => (),
     }
-    match move news { .Some(m) => Message.decline(move m), .None => () }
+}
+
+/// Takes what arrived in a drawer since the last turn.
+priv fn take_arrived<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(s: Seats<M, S>, shelf: u64, drawer: u32) -> Vec<Arrival> {
+    if drawer == NO_DRAWER { return [] }
+    s.shelves[shelf].with { mut on => std.mem.replace(mut on.drawers[drawer.to_u64() - 1].arrived, []) }
 }
 
 priv fn need_aside<M: ?Discard + std.Portable + std.Storable + Message>(mut i: Inbox<M>) {
@@ -255,7 +293,7 @@ priv fn add_watch<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disca
         match try on.free_drawers.pop() {
             .Ok(n) => n,
             .Err(_) => {
-                on.drawers.push(Drawer<M> { seat, watches: [], free: [] })
+                on.drawers.push(Drawer<M> { seat, watches: [], free: [], arrived: [] })
                 on.drawers.len() - 1
             },
         }
@@ -290,6 +328,7 @@ priv fn empty_drawer<M: ?Discard + std.Portable + std.Storable + Message, S: ?Di
     let at = drawer.to_u64() - 1
     std.mem.swap(mut on.drawers[at].watches, mut into)
     on.drawers[at].free = []
+    on.drawers[at].arrived = []
     on.free_drawers.push(at)
 }
 
@@ -308,9 +347,13 @@ priv fn take_notices<M: ?Discard + std.Portable + std.Storable + Message>(mut i:
     if i.aside is .Some(a) { a.with_mutex { mut x => std.mem.swap(mut x.notices, mut into) } }
 }
 
+priv fn holds<M: ?Discard + std.Portable + std.Storable + Message>(d: Drawer<M>, t: Ticket) -> bool {
+    t.at < d.watches.len() && d.watches[t.at].id == t.watch && d.watches[t.at].msg is .Some(_)
+}
+
 /// Takes the message of a ticket, if it's still there.
 priv fn take_watch<M: ?Discard + std.Portable + std.Storable + Message>(mut d: Drawer<M>, t: Ticket) -> Option<M> {
-    if t.at >= d.watches.len() || d.watches[t.at].id != t.watch || d.watches[t.at].msg is .None { return .None }
+    if !holds(d, t) { return .None }
     d.free.push(t.at)
     std.mem.replace(mut d.watches[t.at].msg, .None)
 }

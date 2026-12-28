@@ -159,6 +159,7 @@ Each Blood example in them comes from [`examples/`](examples), which CI runs.
 | Selective receive, `become` | Not there: `match` on the message and your state |
 | `monitor`, `watch` | `me.watch(other, msg)` |
 | `send_after`, timers | `me.after(delay, msg)` |
+| `cancel_timer`, `demonitor`, `unwatch` | `me.forget(...)` with what those two returned |
 | A registry, `whereis` | [An actor that keeps the names](docs/patterns.md#find-an-actor-by-name), and `r.ask_ref(...)` |
 | Restart after a failure | [A few lines in the handler](docs/failures.md#a-fresh-start) |
 | Supervisors, links | [Not there](#limits) |

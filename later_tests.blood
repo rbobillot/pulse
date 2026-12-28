@@ -24,10 +24,10 @@ priv impl Message for Alarm {
 
 priv fn alarm(mut heard: Vec<u64>, move msg: Alarm, me: Me<Alarm, Vec<u64>>) {
     match move msg {
-        .In { ms, note } => me.after(std.time.millis(ms), Alarm.Ring(note)),
+        .In { ms, note } => { let _ = me.after(std.time.millis(ms), Alarm.Ring(note)) },
         .Ring(note) => heard.push(note),
         .Heard(reply) => reply.send(heard.clone()),
-        .Answer { ms, reply } => me.after(std.time.millis(ms), Alarm.Now(reply)),
+        .Answer { ms, reply } => { let _ = me.after(std.time.millis(ms), Alarm.Now(reply)) },
         .Now(reply) => reply.send(now()),
     }
 }

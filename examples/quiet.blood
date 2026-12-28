@@ -23,12 +23,13 @@ const QUIET: std.time.Duration = std.time.millis(50)
 fn chat(mut said: u64, move msg: Msg, me: pulse.Me<Msg, u64>) {
     match move msg {
         .Say => said += 1,
-        .WhenQuiet(reply) => me.after(QUIET, Msg.Check { said, reply }),
+        .WhenQuiet(reply) => { let _ = me.after(QUIET, Msg.Check { said, reply }) },
         .Check { said: before, reply } => {
             // Somebody spoke in the meantime: look again later.
-            if said > before { return me.after(QUIET, Msg.Check { said, reply }) }
-            reply.send(said)
-            me.stop()
+            if said > before { let _ = me.after(QUIET, Msg.Check { said, reply }) } else {
+                reply.send(said)
+                me.stop()
+            }
         },
     }
 }

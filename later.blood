@@ -9,6 +9,9 @@ namespace pulse
 @derive(Copy)
 priv struct Due { at: u64, ticket: Ticket }
 
+/// `all` is a heap, see [[push_due]]. `dead` has the numbers of those that were forgotten.
+priv struct Dues { all: Vec<Due>, dead: Vec<u64> }
+
 /// In `next`: nothing is due, ever. In `watched`: nobody watches.
 priv const NEVER: u64 = std.u64.MAX
 
@@ -20,26 +23,61 @@ priv fn now() -> u64 { std.sync.wait_clock_ns() }
 /// never sooner, and it always finds room.
 ///
 /// This keeps neither the actor nor its pool alive: when they end first, `msg` is declined. An actor that
-/// wants to be there keeps [[Me.address]] in its state.
+/// wants to be there keeps [[Me.address]] in its state. To take it back, [[Me.forget]] what this returns.
 pub fn Me.after<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(
     me: Me<M, S>,
     delay: std.time.Duration,
     move msg: M,
-) {
+) -> Pending {
     let at = std.num.min(now().saturating_add(std.num.max(delay.ns, 0).to_u64()), NEVER - 1)
     let ticket = keep_message(me, move msg)
     me.pool.line.with { l => l.hub.with { h => remind(h, Due { at, ticket }) } }
+    Pending { ticket, timed: true }
 }
 
 priv fn remind(h: Hub, new: Due) {
-    let first = h.dues.with { mut all =>
-        push_due(mut all, new)
-        h.next.store(all[0].at, std.sync.Ordering.SeqCst)
-        all[0].at == new.at
+    let first = h.dues.with { mut d =>
+        push_due(mut d.all, new)
+        h.next.store(d.all[0].at, std.sync.Ordering.SeqCst)
+        d.all[0].at == new.at
     }
     // Whoever sleeps until a later one has to know.
     if first { call_worker(h) }
 }
+
+/// Remembers that nobody waits for this reminder any more. Its ticket would do no harm, but a timeout that
+/// starts again with every message would pile them up. So once they're about half of the heap, they go.
+priv fn give_up(h: Hub, watch: u64) {
+    h.dues.with { mut d =>
+        d.dead.push(watch)
+        if d.dead.len() * 2 > d.all.len() + 64 {
+            sweep(mut d)
+            h.next.store(first_due(d.all), std.sync.Ordering.SeqCst)
+        }
+    }
+}
+
+/// Some of the dead were handed over already, and aren't in the heap.
+priv fn sweep(mut d: Dues) {
+    d.dead.sort()
+    let old = std.mem.replace(mut d.all, [])
+    for due in old { if !has(d.dead, due.ticket.watch) { push_due(mut d.all, due) } }
+    d.dead = []
+}
+
+/// `sorted` in ascending order.
+priv fn has(sorted: Vec<u64>, x: u64) -> bool {
+    let from: u64 = 0
+    let to = sorted.len()
+    while from < to {
+        let mid = (from + to) / 2
+        if sorted[mid] == x { return true }
+        if sorted[mid] < x { from = mid + 1 } else { to = mid }
+    }
+    false
+}
+
+priv fn first_due(all: Vec<Due>) -> u64 { if all.len() > 0 { all[0].at } else { NEVER } }
 
 /// Whether the clock has a ticket to hand over.
 priv fn is_due(h: Hub) -> bool {
@@ -50,12 +88,12 @@ priv fn is_due(h: Hub) -> bool {
 /// Hands over every ticket that is due.
 priv fn hand_over(h: Hub) {
     let ready: Vec<Ticket> = []
-    h.dues.with { mut all =>
+    h.dues.with { mut d =>
         let time = now()
-        while all.len() > 0 && all[0].at <= time { ready.push(pop_due(mut all).ticket) }
+        while d.all.len() > 0 && d.all[0].at <= time { ready.push(pop_due(mut d.all).ticket) }
         // Before the lock opens, or the pool could look idle in between.
         let _ = h.busy.fetch_add(ready.len(), std.sync.Ordering.SeqCst)
-        h.next.store(if all.len() > 0 { all[0].at } else { NEVER }, std.sync.Ordering.SeqCst)
+        h.next.store(first_due(d.all), std.sync.Ordering.SeqCst)
     }
     if ready.len() > 0 { leave(h, ready) }
 }
