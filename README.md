@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/rbobillot/pulse.svg)](https://bloodpkg.org/pkg/rbobillot/pulse/)
+
 <p align="center">
   <img src="docs/assets/banner.svg" alt="pulse: fast, lightweight actors for Blood" width="100%">
 </p>
