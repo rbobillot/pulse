@@ -8,6 +8,11 @@ priv enum Job {
     Say(u64),
     /// Works for `ms` milliseconds, then forgets number `n`.
     Forget { ms: i64, n: u64 },
+    /// Sets three reminders and forgets the second. Then sets a fourth, which gets the same place, and
+    /// forgets the second once more.
+    Three,
+    /// Sets a reminder, works until it's due, and forgets it, all in one turn.
+    Late(u64),
     /// Forgets something of another actor.
     Take(Pending),
     Give(Reply<Pending>),
@@ -27,7 +32,7 @@ priv impl Message for Job {
             .Give(reply) => reply.decline(),
             .Owe(reply) | .Pay(reply) => reply.decline(),
             .Heard(reply) => reply.decline(),
-            .After { ms: _, note: _ } | .Say(_) | .Forget { ms: _, n: _ } | .Take(_) | .Restart(_) => (),
+            .After { ms: _, note: _ } | .Say(_) | .Three | .Late(_) | .Forget { ms: _, n: _ } | .Take(_) | .Restart(_) => (),
         }
     }
 }
@@ -43,6 +48,17 @@ priv fn work_at(mut d: Desk, move msg: Job, me: Me<Job, Desk>) {
         .Forget { ms, n } => {
             if ms > 0 { nap(ms.to_u64() * 1_000_000) }
             me.forget(d.pending[n])
+        },
+        .Three => {
+            for note in [1u64, 2, 3] { d.pending.push(me.after(std.time.millis(5), Job.Say(note))) }
+            me.forget(d.pending[1])
+            d.pending.push(me.after(std.time.millis(6), Job.Say(4)))
+            me.forget(d.pending[1])
+        },
+        .Late(note) => {
+            let p = me.after(std.time.millis(1), Job.Say(note))
+            nap(4_000_000)
+            me.forget(p)
         },
         .Take(p) => me.forget(p),
         .Give(reply) => reply.send(d.pending[d.pending.len() - 1]),
@@ -70,10 +86,7 @@ priv fn heard_by(r: Ref<Job>) -> Vec<u64> { (try r.ask({ move reply => Job.Heard
 priv fn check_forget() needs { std.tasks.Tasks } {
     let heard = desks(2) { p =>
         let r = new_desk(p)
-        for note in [1u64, 2, 3] { tell_job(r, Job.After { ms: 20, note }) }
-        tell_job(r, Job.Forget { ms: 0, n: 1 })
-        tell_job(r, Job.After { ms: 25, note: 4 })
-        tell_job(r, Job.Forget { ms: 0, n: 1 })
+        tell_job(r, Job.Three)
         while heard_by(r).len() < 3 { nap(1_000_000) }
         nap(5_000_000)
         // Too late, so nothing happens.
@@ -82,6 +95,8 @@ priv fn check_forget() needs { std.tasks.Tasks } {
         r.release()
         heard
     }
+    // Two workers can each bring one, so they may come in another order.
+    heard.sort()
     assert heard == [1u64, 3, 4]
 }
 test "threads: a forgotten reminder never comes" { provide { std.tasks.PoolTasks } { for _ in 0..10 { check_forget() } } }
@@ -91,8 +106,9 @@ test "fibers: a forgotten reminder never comes" (seed: u64) { std.tasks.fiber_se
 priv fn check_forget_late() needs { std.tasks.Tasks } {
     let heard = desks(2) { p =>
         let r = new_desk(p)
-        tell_job(r, Job.After { ms: 1, note: 1 })
-        tell_job(r, Job.Forget { ms: 4, n: 0 })
+        tell_job(r, Job.Late(1))
+        // The reminder would come right after this question, and before the 2.
+        let _ = heard_by(r)
         tell_job(r, Job.Say(2))
         let heard = heard_by(r)
         r.release()
@@ -173,8 +189,13 @@ priv fn check_not_mine() needs { std.tasks.Tasks } {
                 },
                 .Err(_) => (),
             }
-            nap(20_000_000)
-            let heard = heard_by(a).len() + heard_by(b).len() + heard_by(c).len()
+            let heard: u64 = 0
+            // Up to two seconds, for a busy machine.
+            for _ in 0..2000 {
+                heard = heard_by(a).len() + heard_by(b).len() + heard_by(c).len()
+                if heard == 3 { break }
+                nap(1_000_000)
+            }
             a.release()
             b.release()
             c.release()
