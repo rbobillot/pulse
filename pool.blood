@@ -43,6 +43,8 @@ priv struct Inbox<M> {
     open: bool,
     queued: bool,
     ended: bool,
+    /// Whether something arrived in its [[Drawer]].
+    news: bool,
     /// The number of its [[Drawer]] on the shelf. It fits in what the flags leave free.
     drawer: u32,
 }
@@ -122,14 +124,14 @@ priv fn join_line(l: Line, seat: u64) {
 
 priv fn drop_inbox<M: ?Discard + std.Portable + Message>(move inbox: std.sync.Shared<std.sync.Mutex<Inbox<M>>>) {
     std.sync.Shared.release_mutex_with(move inbox) { move i =>
-        let Inbox { items, addresses: _, aside, open: _, queued: _, ended: _, drawer: _ } = move i
+        let Inbox { items, addresses: _, aside, open: _, queued: _, ended: _, news: _, drawer: _ } = move i
         for m in move items { Message.decline(move m) }
         match move aside { .Some(a) => drop_aside(move a), .None => () }
     }
 }
 
 priv fn new_inbox<M: ?Discard + std.Portable + Message>() -> std.sync.Shared<std.sync.Mutex<Inbox<M>>> {
-    std.sync.Shared.new_mutex(Inbox<M> { items: [], addresses: 1, aside: .None, open: true, queued: false, ended: false, drawer: NO_DRAWER })
+    std.sync.Shared.new_mutex(Inbox<M> { items: [], addresses: 1, aside: .None, open: true, queued: false, ended: false, news: false, drawer: NO_DRAWER })
 }
 
 /// What became of a message offered to an inbox. The last two hand it back.
@@ -294,7 +296,7 @@ priv fn drop_seats<M: ?Discard + std.Portable + Message, S: ?Discard + std.Porta
             let Shelf { seats: on, free: _, open: _, drawers, free_drawers: _ } = move std.sync.Mutex.into_inner(move shelf)
             for seat in move on { drop_seat(move seat) }
             for d in move drawers {
-                let Drawer { seat: _, watches, free: _ } = move d
+                let Drawer { seat: _, watches, free: _, arrived: _ } = move d
                 drop_watches(move watches)
             }
         }
@@ -534,17 +536,22 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
     let taken = move first
     let again = loop {
         let waiting: Vec<std.sync.Shared<std.sync.WaitFlag>> = []
+        let arrived: Vec<Arrival> = []
         me.turn.inbox.with_mutex { mut i =>
             std.mem.swap(mut i.items, mut batch)
             take_waiting(mut i, mut waiting)
+            if i.news {
+                i.news = false
+                arrived = take_arrived(s, shelf, i.drawer)
+            }
         }
         wake_all(move waiting)
-        let state = handle_all<M, S>(move taken, mut batch, me, handle)
+        let state = handle_all<M, S>(move taken, mut batch, arrived, me, handle)
         s.shelves[shelf].with { mut on => std.mem.swap(mut on.seats[at].state, mut state) }
         // The seat was empty, and so is what came out of it.
         match move state { .Some(other) => impossible(move other, false), .None => () }
         let (left, last, drawer) = me.turn.inbox.with_mutex { mut i =>
-            let left = i.items.len() > 0
+            let left = i.items.len() > 0 || i.news
             i.queued = left
             let last = !left && (!i.open || i.addresses == 0)
             // Nobody has its address any more, but news could still come and give it another turn.
@@ -564,6 +571,7 @@ priv fn run<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + s
 priv fn handle_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Discard + std.Portable + std.Storable>(
     move state: Option<S>,
     mut batch: Vec<M>,
+    arrived: Vec<Arrival>,
     me: Me<M, S>,
     handle: (mut S, move M, Me<M, S>) -> () from { handle },
 ) -> Option<S> {
@@ -571,6 +579,13 @@ priv fn handle_all<M: ?Discard + std.Portable + std.Storable + Message, S: ?Disc
     match move state {
         .Some(s) => {
             let own = move s
+            let all = batch.len()
+            for a in arrived {
+                while all - batch.len() < a.after && (try batch.pop()) is .Ok(m) { if std.tasks.scope_cancelled() { Message.decline(move m) } else { handle(mut own, move m, me) } }
+                // Not before its turn: a message handled just now may have made the actor forget this one.
+                if std.tasks.scope_cancelled() { break }
+                match move open_drawer(me, a.ticket) { .Some(m) => handle(mut own, move m, me), .None => () }
+            }
             while (try batch.pop()) is .Ok(m) { if std.tasks.scope_cancelled() { Message.decline(move m) } else { handle(mut own, move m, me) } }
             .Some(move own)
         },

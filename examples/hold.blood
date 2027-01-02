@@ -1,0 +1,65 @@
+/// A seat is held for a moment. Pay in time, or somebody else can have it. Run it:
+/// `blood run examples.hold.main`
+namespace examples.hold
+
+enum Msg { Hold(pulse.Reply<bool>), Pay(pulse.Reply<bool>), Expired }
+
+impl pulse.Message for Msg {
+    fn decline(move msg: Msg) {
+        match move msg {
+            .Hold(reply) | .Pay(reply) => reply.decline(),
+            .Expired => (),
+        }
+    }
+}
+
+struct Seat { sold: bool, held: Option<pulse.Pending> }
+
+const LIMIT: std.time.Duration = std.time.millis(200)
+
+fn seat(mut s: Seat, move msg: Msg, me: pulse.Me<Msg, Seat>) {
+    match move msg {
+        .Hold(reply) => {
+            let free = !s.sold && s.held is .None
+            if free { s.held = .Some(me.after(LIMIT, Msg.Expired)) }
+            reply.send(free)
+        },
+        .Pay(reply) => {
+            if s.held is .Some(limit) {
+                me.forget(limit)
+                s.held = .None
+                s.sold = true
+            }
+            reply.send(s.sold)
+        },
+        .Expired => s.held = .None,
+    }
+}
+
+/// Asks again until the seat is free. Returns how often it was taken.
+fn insist(at: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {
+    let taken = 0
+    while !at.ask({ move reply => Msg.Hold(reply) })? { taken += 1 }
+    taken
+}
+
+/// The first guest holds the seat and forgets to pay. The second one insists, and pays.
+fn evening(at: pulse.Ref<Msg>) -> (bool, bool) fails { pulse.Error } {
+    let first = insist(at)?
+    let second = insist(at)?
+    let sold = at.ask({ move reply => Msg.Pay(reply) })?
+    (first == 0 && second > 0, sold)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { pulse.Error } {
+    provide { std.tasks.PoolTasks } {
+        let evening = pulse.pool_with(2, 8, seat, { move _s => () }) { p =>
+            let at = p.start(Seat { sold: false, held: .None })
+            let evening = try evening(at)
+            at.release()
+            evening
+        }
+        let (waited, sold) = evening?
+        std.sys.Stdio.eprintln("the second guest had to wait: $waited, and paid in time: $sold")
+    }
+}

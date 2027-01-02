@@ -33,8 +33,9 @@ It needs `std.tasks.Tasks`.
 | `me.start(state)` | Starts another actor and returns its address. Release it |
 | `me.address()` | The address of this actor. Release it |
 | `me.stop()` | The same as `r.stop()`, for this actor |
-| `me.watch(other, msg)` | Sends `msg` to this actor when `other`'s ends, or at once if it already did. `other` is any `pulse.Ref` |
-| `me.after(delay, msg)` | Sends `msg` to this actor when `delay`, a `std.time.Duration`, has passed |
+| `me.watch(other, msg)` | Sends `msg` to this actor when `other`'s ends, or at once if it already did. `other` is any `pulse.Ref`. Returns a `pulse.Pending` |
+| `me.after(delay, msg)` | Sends `msg` to this actor when `delay`, a `std.time.Duration`, has passed. Returns a `pulse.Pending` |
+| `me.forget(pending)` | Declines that `msg` if it hasn't been handled yet. After this it never comes |
 
 ## Messages
 

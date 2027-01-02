@@ -1,8 +1,8 @@
 ---
 kind: module
 description: How spawn, ask and the pool work inside, and the invariants a change must keep.
-paths: [lib.blood, lib_tests.blood, ref_reply_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood, depth_tests.blood]
-checked: f496aef
+paths: [lib.blood, lib_tests.blood, ref_reply_tests.blood, pool.blood, pool_tests.blood, pool_with_tests.blood, watch.blood, watch_tests.blood, later.blood, later_tests.blood, depth_tests.blood, forget_tests.blood]
+checked: 38cfe56
 ---
 
 # Design
@@ -52,11 +52,12 @@ Each place in the line fills a cache line, or two on a PC, so that workers next 
 ## What happens in `me.watch`
 
 1. The message goes in the watcher's **drawer**, as a `Watch` with a number that this pool never used before. The drawer is on the same shelf as the seat, and made when first needed.
-2. The other actor gets a `Notice`: the watcher's `Hub` and a `Ticket`, which says where the message is. If it had already ended, the message moves to the inbox right here, and the rest doesn't happen.
+2. The other actor gets a `Notice`: the watcher's `Hub` and a `Ticket`, which says where the message is. If it had already ended, step 4 happens right here, and the rest doesn't.
 3. When an actor ends, `end_actor` releases its state, then `tell_watcher` leaves a `Ticket` in each hub and calls a worker.
-4. `next_turn` looks for tickets first. `deliver` finds the message in its drawer and moves it to the inbox. If the drawer has another owner by then, the number at that place is another one.
+4. `next_turn` looks for tickets first. `deliver` finds the message in its drawer and leaves it there. It only notes in the drawer that it arrived, and after how many messages of the inbox (`Arrival`). If the drawer has another owner by then, the number at that place is another one.
+5. In the actor's turn, `handle_all` takes the message out when its place comes. If `me.forget` was there first, there's none ([decision 15](decisions/0015-forget.md)).
 
-The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other. `keep_message` locks a shelf inside an inbox, and nobody does the reverse.
+The order of 1 and 2 matters: the other way round, the ticket could arrive before the message is there. No two inboxes are ever locked together, so actors that watch each other can't block each other. `keep_message`, `deliver_one` and `run` lock a shelf inside an inbox, and nobody does the reverse.
 
 The inbox of every actor is kept small, because its size costs speed ([decision 10](decisions/0010-news-of-actors-that-ended.md)). What few of them need is in `Aside`. The waiting messages can't be there, or the type of an address would be too deep for Blood ([decision 14](decisions/0014-depth.md)).
 
@@ -67,6 +68,7 @@ The inbox of every actor is kept small, because its size costs speed ([decision 
 3. A worker that sets an earlier time calls one that sleeps, so that it watches until then.
 4. A worker that slept or searched, and then got work, calls another one if nobody watches (`pass_clock`).
 5. Whoever sees that `next` has passed, in `next_turn`, turns what is due into tickets for `deliver`.
+6. `me.forget` notes the number in `dead`. Once those are about half of the heap, `sweep` takes them out.
 
 [Decision 12](decisions/0012-reminders.md) has the reasons and the numbers.
 
@@ -101,6 +103,9 @@ For the pool:
 | The number of a watch is never used again | The next owner of the drawer would get its news | `news is only for the one who watched` |
 | A drawer is emptied no later than its actor's seat is freed, under the same lock | A late ticket would find the message, and give it to the next actor there | `news is only for the one who watched` |
 | The number of a drawer is taken out of the inbox under its lock, by whoever ends the actor | In a cancelled pool, two workers could free the drawer. Found by reading, not tested | none |
+| A message that is due stays in its drawer until its actor handles it | `me.forget` promises that it never comes | `a reminder can be forgotten when it's due already` |
+| `news` in the inbox is set and cleared under the inbox's lock, together with `arrived` | An actor could go idle with something to handle | `every reminder comes once` |
+| Forgotten reminders leave the heap | A timeout that starts again with every message would fill the memory | `a timeout that starts again and again leaves nothing behind` |
 | An actor that ends gives back its drawer | A pool that runs for long would collect them | `an actor that ends leaves its drawer to the next` |
 | An address leads to no type it doesn't need | Blood refuses types that nest too deep, and only when it builds | `three types of actors can know each other`, `four types of actors can stand in a row` |
 | Whoever stops waiting for room takes its flag back | Flags would pile up in the inbox of a stuck actor | `cancelled senders leave nothing in a full inbox` |

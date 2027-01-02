@@ -295,24 +295,54 @@ The whole program is [`examples/desk.blood`](../examples/desk.blood).
 `me.after(delay, msg)` sends you `msg` once `delay` has passed. This chat closes when nobody has spoken for a while. The reminder carries how many messages there were, so it can tell whether one came in the meantime:
 
 ```blood
-        .WhenQuiet(reply) => me.after(QUIET, Msg.Check { said, reply }),
+        .WhenQuiet(reply) => { let _ = me.after(QUIET, Msg.Check { said, reply }) },
         .Check { said: before, reply } => {
             // Somebody spoke in the meantime: look again later.
-            if said > before { return me.after(QUIET, Msg.Check { said, reply }) }
-            reply.send(said)
-            me.stop()
+            if said > before { let _ = me.after(QUIET, Msg.Check { said, reply }) } else {
+                reply.send(said)
+                me.stop()
+            }
         },
 ```
 
 - The message never comes too early. It can come late when all workers are busy.
 - It gets in even when your mailbox is full.
-- You can't take it back. Put a number in it, as here, and ignore it if things have changed.
 - It keeps nobody alive. If the actor or its pool ends first, the message is declined.
 - For something regular, call `me.after` again each time it comes.
 
 A pool needs no extra thread for this, and 100,000 waiting at once came as punctually as 1,000. In tests on `std.tasks.Tasks.Deterministic`, an hour passes at once, and always in the same way.
 
 The whole program is [`examples/quiet.blood`](../examples/quiet.blood).
+
+## Change your mind
+
+`me.after` and `me.watch` return a `pulse.Pending`. Give it to `me.forget`, and the message won't come. Here a seat is held for a moment, and whoever pays in time keeps it:
+
+```blood
+        .Hold(reply) => {
+            let free = !s.sold && s.held is .None
+            if free { s.held = .Some(me.after(LIMIT, Msg.Expired)) }
+            reply.send(free)
+        },
+        .Pay(reply) => {
+            if s.held is .Some(limit) {
+                me.forget(limit)
+                s.held = .None
+                s.sold = true
+            }
+            reply.send(s.sold)
+        },
+        .Expired => s.held = .None,
+```
+
+- After `me.forget`, the message never comes, even if it was due already and waited behind the one you're handling. So `Expired` always means the hold that is in the state.
+- The message is declined. If it carried a `Reply`, whoever asked gets `Declined`.
+- If it came already, nothing happens.
+- A `Pending` is for the actor that got it. Another one in the same pool can't do anything with it. Don't give it to an actor in another pool: it could match one of that actor's own messages by chance.
+- A `Pending` is a plain value: copy it, or ignore it with `let _ =` where Blood wants a `()`.
+- For a timeout that starts again with every message, forget the old one and set a new one. Nothing piles up. If there are very many messages, the way above is cheaper: it looks once at the end.
+
+The whole program is [`examples/hold.blood`](../examples/hold.blood).
 
 ## Read the state at the end
 

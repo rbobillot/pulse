@@ -7,7 +7,7 @@ checked: 5edeb49
 
 # 12. A sleeping worker watches the clock
 
-The waiting messages have moved from the inbox to a drawer on the shelf: [decision 14](0014-depth.md).
+The waiting messages have moved from the inbox to a drawer on the shelf: [decision 14](0014-depth.md). A reminder can be taken back: [decision 15](0015-forget.md).
 
 **Context.** An actor wants to be reminded, or to give up waiting ([#9](https://github.com/rbobillot/pulse/issues/9)). A task that only waits for the time would cost a thread, and deterministic tests can't read a clock.
 
