@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/rbobillot/pulse/compare/v0.6.0...v0.7.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* `me.after` and `me.watch` return a value. Where Blood wants a `()`, as in a bare `match` arm, write `{ let _ = me.after(..) }`.
+
+### Features
+
+* take back a reminder or a watch with me.forget ([#27](https://github.com/rbobillot/pulse/issues/27)) ([4ad541d](https://github.com/rbobillot/pulse/commit/4ad541d7eb1369a5fe5312a142bfe438af68328c)), refs [#26](https://github.com/rbobillot/pulse/issues/26)
+
 ## [0.6.0](https://github.com/rbobillot/pulse/compare/v0.5.0...v0.6.0) (2026-12-28)
 
 
